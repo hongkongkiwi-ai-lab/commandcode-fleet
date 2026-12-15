@@ -1,0 +1,33 @@
+{
+  "name": "opencode-multi-commandcode-provider",
+  "version": "0.1.0",
+  "description": "OpenCode plugin for multiple Command Code accounts with sticky automatic failover and clean model names",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./server": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "README.md"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "commandcode",
+    "command-code",
+    "failover",
+    "multi-account"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider.git",
+    "directory": "opencode"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
