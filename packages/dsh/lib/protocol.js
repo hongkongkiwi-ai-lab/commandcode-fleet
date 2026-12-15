@@ -16,9 +16,9 @@
  *
  * @module dsh-commandcode-go-provider/protocol
  */
+import { arch, platform } from 'node:os';
 import { contentHasImage, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { llmFailure } from './llm-error.js';
-import { platform, arch } from 'node:os';
 /**
  * Gateway version pinned to a known-good Command Code CLI release.
  *
@@ -104,9 +104,8 @@ function clientSchema(parameters) {
         const properties = {};
         for (const [name, property] of Object.entries(parameters.properties)) {
             const declared = clientSchema(property);
-            properties[name] = !required.has(name) && isRecord(declared) && !allowsNull(declared)
-                ? optionalAsNull(declared)
-                : declared;
+            properties[name] =
+                !required.has(name) && isRecord(declared) && !allowsNull(declared) ? optionalAsNull(declared) : declared;
         }
         schema.properties = properties;
     }
@@ -124,7 +123,7 @@ function clientSchema(parameters) {
 function dropNullArguments(value, schema) {
     if (Array.isArray(value)) {
         const items = isRecord(schema) ? schema.items : undefined;
-        return value.map(entry => dropNullArguments(entry, items));
+        return value.map((entry) => dropNullArguments(entry, items));
     }
     if (!isRecord(value))
         return value;
@@ -144,8 +143,8 @@ function dropNullArguments(value, schema) {
 /** The flattened text of a message's content blocks. */
 function flattenText(blocks) {
     return blocks
-        .filter(block => block.type === 'text')
-        .map(block => block.text)
+        .filter((block) => block.type === 'text')
+        .map((block) => block.text)
         .join('');
 }
 /**
@@ -156,7 +155,7 @@ function flattenText(blocks) {
 function imageRefs(blocks) {
     return blocks
         .filter((block) => block.type === 'image' && block.offloaded !== true)
-        .map(block => block.attachment);
+        .map((block) => block.attachment);
 }
 /**
  * The text value of one tool result. Images the tool returned are deliberately
@@ -178,7 +177,7 @@ function toolResultOutput(result) {
  * satisfy downstream model validators.
  */
 function sanitizeToolCallId(id) {
-    const head = id.includes('|') ? id.split('|')[0] : id;
+    const head = id.includes('|') ? (id.split('|')[0] ?? id) : id;
     return head.length > 64 ? head.slice(0, 64) : head;
 }
 function serializeAssistant(message) {
@@ -239,9 +238,11 @@ function serializeUser(message, images) {
     }
     if (parts.length === 0)
         return [];
-    return [parts.every(part => part.type === 'text')
-            ? { role: 'user', content: parts.map(part => part.text).join('') }
-            : { role: 'user', content: parts }];
+    return [
+        parts.every((part) => part.type === 'text')
+            ? { role: 'user', content: parts.map((part) => part.text).join('') }
+            : { role: 'user', content: parts },
+    ];
 }
 /**
  * One harness tool-result message as gateway turns: its own `tool` turn, plus
@@ -261,18 +262,22 @@ function serializeUser(message, images) {
  */
 function serializeTool(message, images, toolNames) {
     const toolCallId = sanitizeToolCallId(message.toolCallId);
-    const wire = [{
+    const wire = [
+        {
             role: 'tool',
-            content: [{
+            content: [
+                {
                     type: 'tool-result',
                     toolCallId,
                     toolName: toolNames.get(toolCallId) ?? 'unknown',
                     output: toolResultOutput(message),
-                }],
-        }];
+                },
+            ],
+        },
+    ];
     const refs = imageRefs(message.content);
     if (refs.length > 0) {
-        wire.push({ role: 'user', content: refs.map(ref => imagePart(ref, images)) });
+        wire.push({ role: 'user', content: refs.map((ref) => imagePart(ref, images)) });
     }
     return wire;
 }
@@ -299,10 +304,10 @@ export function collectRequestImages(messages) {
  * carrying text keep their position.
  */
 function isImageOnlyUserTurn(turn) {
-    return turn.role === 'user'
-        && Array.isArray(turn.content)
-        && turn.content.length > 0
-        && turn.content.every(part => part.type === 'image');
+    return (turn.role === 'user' &&
+        Array.isArray(turn.content) &&
+        turn.content.length > 0 &&
+        turn.content.every((part) => part.type === 'image'));
 }
 /** Build the gateway request envelope for one harness call. */
 export function buildRequest(options, images) {
@@ -319,8 +324,7 @@ export function buildRequest(options, images) {
             messages.push(...deferred.splice(0));
     };
     const pushTurn = (turn) => {
-        if (isImageOnlyUserTurn(turn)
-            && (messages[messages.length - 1]?.role === 'tool' || deferred.length > 0)) {
+        if (isImageOnlyUserTurn(turn) && (messages[messages.length - 1]?.role === 'tool' || deferred.length > 0)) {
             deferred.push(turn);
             return;
         }
@@ -363,10 +367,9 @@ export function buildRequest(options, images) {
         }
     }
     flushDeferred();
-    const tools = (options.tools ?? [])
-        .map((tool) => ({
+    const tools = (options.tools ?? []).map((tool) => ({
         name: tool.name,
-        ...tool.description === undefined ? {} : { description: tool.description },
+        ...(tool.description === undefined ? {} : { description: tool.description }),
         input_schema: clientSchema(tool.parameters),
     }));
     const params = {
@@ -405,7 +408,14 @@ export function buildRequest(options, images) {
 }
 /** Fresh translation state for one gateway stream. */
 export function chunkState(toolSchemas) {
-    return { blockIndex: 0, texts: new Map(), toolCalls: new Map(), openTextual: new Map(), usageSeen: false, toolSchemas };
+    return {
+        blockIndex: 0,
+        texts: new Map(),
+        toolCalls: new Map(),
+        openTextual: new Map(),
+        usageSeen: false,
+        toolSchemas,
+    };
 }
 function closeTextual(state, index, type) {
     state.openTextual.delete(index);
@@ -467,9 +477,7 @@ export function eventToChunks(event, state) {
             break;
         }
         case 'tool-call': {
-            const callId = typeof event.toolCallId === 'string' ? event.toolCallId
-                : typeof event.id === 'string' ? event.id
-                    : '';
+            const callId = typeof event.toolCallId === 'string' ? event.toolCallId : typeof event.id === 'string' ? event.id : '';
             const name = typeof event.toolName === 'string' ? event.toolName : undefined;
             const raw = event.input ?? event.args ?? event.arguments;
             const declared = name === undefined ? undefined : state.toolSchemas?.get(name);
@@ -487,7 +495,7 @@ export function eventToChunks(event, state) {
                 type: 'tool-call-delta',
                 index: state.blockIndex,
                 id: ToolCallId(id),
-                ...name === undefined ? {} : { name },
+                ...(name === undefined ? {} : { name }),
                 argumentsDelta,
             });
             // The gateway emits each tool call as one complete event, so the block
@@ -495,7 +503,12 @@ export function eventToChunks(event, state) {
             chunks.push({
                 type: 'block-end',
                 index: state.blockIndex,
-                block: { type: 'tool-call', id: ToolCallId(id), name: name ?? known?.name ?? '', arguments: state.toolCalls.get(state.blockIndex)?.arguments ?? argumentsDelta },
+                block: {
+                    type: 'tool-call',
+                    id: ToolCallId(id),
+                    name: name ?? known?.name ?? '',
+                    arguments: state.toolCalls.get(state.blockIndex)?.arguments ?? argumentsDelta,
+                },
             });
             state.toolCalls.delete(state.blockIndex);
             break;
@@ -544,15 +557,15 @@ function finishUsage(raw) {
     const cacheRead = inputDetails?.cacheReadTokens;
     const totalInput = usage.inputTokens;
     const noCache = inputDetails?.noCacheTokens;
-    const inputTokens = noCache ?? (totalInput !== undefined && cacheRead !== undefined
-        ? Math.max(0, totalInput - cacheRead)
-        : totalInput) ?? 0;
+    const inputTokens = noCache ??
+        (totalInput !== undefined && cacheRead !== undefined ? Math.max(0, totalInput - cacheRead) : totalInput) ??
+        0;
     const outputTokens = usage.outputTokens ?? outputDetails?.textTokens ?? 0;
     return {
         inputTokens,
         outputTokens,
-        ...cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {},
-        ...outputDetails?.reasoningTokens !== undefined ? { reasoningTokens: outputDetails.reasoningTokens } : {},
+        ...(cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {}),
+        ...(outputDetails?.reasoningTokens !== undefined ? { reasoningTokens: outputDetails.reasoningTokens } : {}),
     };
 }
 /** Map the gateway finish-reason vocabulary to the harness FinishReason. */
@@ -600,8 +613,10 @@ export async function* parseEventStream(stream) {
         while (true) {
             const { done, value } = await reader.read();
             buffer += done ? '' : decoder.decode(value, { stream: !done });
-            let newline;
-            while ((newline = buffer.indexOf('\n')) !== -1) {
+            while (true) {
+                const newline = buffer.indexOf('\n');
+                if (newline === -1)
+                    break;
                 const line = buffer.slice(0, newline).trim();
                 buffer = buffer.slice(newline + 1);
                 const event = parseEventLine(line);
@@ -637,16 +652,14 @@ function nonEmptyString(value) {
 export function streamErrorDetail(event) {
     const error = isRecord(event.error) ? event.error : event;
     const body = nonEmptyString(error.responseBody);
-    const message = nonEmptyString(error.message)
-        ?? (body === undefined ? undefined : gatewayErrorDetail(body))
-        ?? JSON.stringify(event);
-    const status = typeof error.statusCode === 'number' && Number.isInteger(error.statusCode)
-        ? error.statusCode
-        : undefined;
+    const message = nonEmptyString(error.message) ??
+        (body === undefined ? undefined : gatewayErrorDetail(body)) ??
+        JSON.stringify(event);
+    const status = typeof error.statusCode === 'number' && Number.isInteger(error.statusCode) ? error.statusCode : undefined;
     const detail = body === undefined || message.includes(body) ? message : `${message}: ${body}`;
     return {
         detail: detail.slice(0, MAX_ERROR_BODY_CHARS),
-        ...status === undefined ? {} : { status },
+        ...(status === undefined ? {} : { status }),
     };
 }
 /**
@@ -671,7 +684,7 @@ export function gatewayErrorDetail(body) {
     }
     const envelope = isRecord(parsed) && isRecord(parsed.error) ? parsed.error : parsed;
     const message = isRecord(envelope)
-        ? nonEmptyString(envelope.message) ?? nonEmptyString(envelope.detail)
+        ? (nonEmptyString(envelope.message) ?? nonEmptyString(envelope.detail))
         : nonEmptyString(envelope);
     if (message === undefined)
         return trimmed.slice(0, MAX_ERROR_BODY_CHARS);

@@ -136,16 +136,18 @@ function redactMessage(value: string): string {
     .slice(0, 500)
 }
 
-function errorFacts(error: unknown): { code: string; status?: number; message: string; responseBody: string; retryAfterMs?: number } {
+function errorFacts(error: unknown): {
+  code: string
+  status?: number
+  message: string
+  responseBody: string
+  retryAfterMs?: number
+} {
   const record = isRecord(error) ? error : {}
   const failure = isRecord(record.failure) ? record.failure : {}
   const code = typeof record.code === 'string' ? record.code : typeof failure.code === 'string' ? failure.code : ''
   const status =
-    typeof failure.status === 'number'
-      ? failure.status
-      : typeof record.status === 'number'
-        ? record.status
-        : undefined
+    typeof failure.status === 'number' ? failure.status : typeof record.status === 'number' ? record.status : undefined
   const message = typeof record.message === 'string' ? record.message : String(error ?? '')
   const bodyValue = record.providerResponseBody
   const responseBody =
@@ -165,7 +167,13 @@ function errorFacts(error: unknown): { code: string; status?: number; message: s
     typeof retryAfterValue === 'number' && Number.isFinite(retryAfterValue) && retryAfterValue >= 0
       ? retryAfterValue
       : undefined
-  return { code, ...(status === undefined ? {} : { status }), message, responseBody, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) }
+  return {
+    code,
+    ...(status === undefined ? {} : { status }),
+    message,
+    responseBody,
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  }
 }
 
 function walkFind(value: unknown, key: string, depth: number): Record<string, unknown> | undefined {
@@ -241,7 +249,11 @@ function detectWindow(text: string, rateLimit: Record<string, unknown> | undefin
   if (/five[- ]?hour|rolling\s*5|\b5[- ]?h(?:our)?s?\b/i.test(text)) return 'five_hour'
   if (/daily|24[- ]?hour|\b24\s*h(?:our)?s?\b/i.test(text)) return 'daily'
   if (/monthly|30[- ]?day|billing period/i.test(text)) return 'monthly'
-  if (/premium_credits_exhausted|usage_exceeded|insufficient\s+(?:credits?|quota|balance)|spend\s*cap|credit limit|extra usage|top up/i.test(text)) {
+  if (
+    /premium_credits_exhausted|usage_exceeded|insufficient\s+(?:credits?|quota|balance)|spend\s*cap|credit limit|extra usage|top up/i.test(
+      text,
+    )
+  ) {
     return 'billing'
   }
   return 'unknown'
@@ -304,7 +316,10 @@ export function classifyFailoverError(error: unknown, now = Date.now()): Failove
 
   if (code === 'RATE_LIMIT' || status === 429) {
     const resetAt = parseResetAt(text, rateLimit, now)
-    const retryAfter = facts.retryAfterMs === undefined ? undefined : Math.min(MAX_COOLDOWN, Math.max(1000, Math.round(facts.retryAfterMs)))
+    const retryAfter =
+      facts.retryAfterMs === undefined
+        ? undefined
+        : Math.min(MAX_COOLDOWN, Math.max(1000, Math.round(facts.retryAfterMs)))
     return { kind: 'cooldown', reason: 'rate-limit', until: resetAt ?? now + (retryAfter ?? 60_000), message }
   }
 
@@ -366,7 +381,12 @@ export class FailoverPool {
     return account
   }
 
-  private health(integrationID: string, credentialID: string, modelID: string, now = Date.now()): { healthy: boolean; reason?: string } {
+  private health(
+    integrationID: string,
+    credentialID: string,
+    modelID: string,
+    now = Date.now(),
+  ): { healthy: boolean; reason?: string } {
     const account = this.ensureAccount(integrationID, credentialID)
     if (account.disabled) return { healthy: false, reason: 'disabled' }
     if (account.cooldownUntil !== undefined && account.cooldownUntil > now) {
@@ -381,18 +401,14 @@ export class FailoverPool {
 
   /** Healthy accounts in sticky-drain order (current first, then wrap). */
   order(provider: string, modelID: string, accounts: readonly FailoverAccount[]): readonly FailoverAccount[] {
-    if (accounts.length === 0) return accounts
+    const first = accounts[0]
+    if (first === undefined) return accounts
     const integration = this.ensureIntegration(provider)
-    const byID = new Map(accounts.map(account => [account.id, account]))
-    const sticky =
-      integration.current !== undefined && byID.has(integration.current)
-        ? integration.current
-        : accounts[0]!.id
-    const startIndex = accounts.findIndex(account => account.id === sticky)
-    const ordered = startIndex >= 0
-      ? [...accounts.slice(startIndex), ...accounts.slice(0, startIndex)]
-      : [...accounts]
-    const healthy = ordered.filter(account => this.health(provider, account.id, modelID).healthy)
+    const byID = new Map(accounts.map((account) => [account.id, account]))
+    const sticky = integration.current !== undefined && byID.has(integration.current) ? integration.current : first.id
+    const startIndex = accounts.findIndex((account) => account.id === sticky)
+    const ordered = startIndex >= 0 ? [...accounts.slice(startIndex), ...accounts.slice(0, startIndex)] : [...accounts]
+    const healthy = ordered.filter((account) => this.health(provider, account.id, modelID).healthy)
     const chosen = healthy[0] ?? ordered[0]
     if (chosen !== undefined && integration.current !== chosen.id) {
       integration.current = chosen.id
@@ -402,7 +418,12 @@ export class FailoverPool {
   }
 
   /** Record a classified failure; returns undefined when the error is not account-failover. */
-  recordFailure(provider: string, modelID: string, accountID: string, error: unknown): FailoverClassification | undefined {
+  recordFailure(
+    provider: string,
+    _modelID: string,
+    accountID: string,
+    error: unknown,
+  ): FailoverClassification | undefined {
     const classification = classifyFailoverError(error)
     if (classification === undefined) return undefined
     const account = this.ensureAccount(provider, accountID)
@@ -425,7 +446,9 @@ export class FailoverPool {
         updatedAt: Date.now(),
         message: classification.message,
       }
-      this.log(`quota exhausted on ${accountID} (${classification.reason}) until ${new Date(classification.until ?? Date.now()).toISOString()}`)
+      this.log(
+        `quota exhausted on ${accountID} (${classification.reason}) until ${new Date(classification.until ?? Date.now()).toISOString()}`,
+      )
     } else {
       account.cooldownUntil = classification.until ?? Date.now() + 60_000
       account.cooldownReason = classification.reason

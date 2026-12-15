@@ -70,7 +70,7 @@ export async function fetchGoModels(url = CATALOG_URL, fetchImpl = fetch) {
             name: displayName(id, label ?? nonEmptyString(raw.name) ?? id),
             contextWindow: positiveNumber(raw.context_length) ?? FALLBACK_CONTEXT_WINDOW,
             imageInput: nonEmptyStrings(raw.inputModalities)?.includes('image') ?? false,
-            ...efforts === undefined ? {} : { efforts },
+            ...(efforts === undefined ? {} : { efforts }),
         });
     }
     // Stable order keeps the diff against a persisted catalog deterministic.

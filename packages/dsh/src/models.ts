@@ -62,10 +62,7 @@ export function displayName(id: string, name: string): string {
 }
 
 /** Fetch the client catalog and keep the models it puts on the Go plan. */
-export async function fetchGoModels(
-  url: string = CATALOG_URL,
-  fetchImpl: typeof fetch = fetch,
-): Promise<GoModel[]> {
+export async function fetchGoModels(url: string = CATALOG_URL, fetchImpl: typeof fetch = fetch): Promise<GoModel[]> {
   const response = await fetchImpl(url, {
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -89,7 +86,7 @@ export async function fetchGoModels(
       name: displayName(id, label ?? nonEmptyString(raw.name) ?? id),
       contextWindow: positiveNumber(raw.context_length) ?? FALLBACK_CONTEXT_WINDOW,
       imageInput: nonEmptyStrings(raw.inputModalities)?.includes('image') ?? false,
-      ...efforts === undefined ? {} : { efforts },
+      ...(efforts === undefined ? {} : { efforts }),
     })
   }
   // Stable order keeps the diff against a persisted catalog deterministic.

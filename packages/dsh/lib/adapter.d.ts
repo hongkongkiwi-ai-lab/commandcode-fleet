@@ -13,12 +13,12 @@
  *
  * @module dsh-commandcode-go-provider/adapter
  */
-import { LlmAdapter } from '@deepseek-ai/dsh-llm';
-import type { GenerateOptions, ImageAttachmentAccess, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, ResolvedRetryPolicy, StreamChunk } from '@deepseek-ai/dsh-llm';
-import type { CredentialRef } from '@deepseek-ai/dsh-credentials';
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment';
-import { DEFAULT_MAX_TOKENS } from './protocol.js';
+import type { CredentialRef } from '@deepseek-ai/dsh-credentials';
+import type { GenerateOptions, ImageAttachmentAccess, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, ResolvedRetryPolicy, StreamChunk } from '@deepseek-ai/dsh-llm';
+import { LlmAdapter } from '@deepseek-ai/dsh-llm';
 import type { FailoverAccount } from './failover.js';
+import { DEFAULT_MAX_TOKENS } from './protocol.js';
 /** One catalog model advertised by the adapter. */
 export interface CommandCodeGoModel {
     /** Wire model id accepted by the gateway. */

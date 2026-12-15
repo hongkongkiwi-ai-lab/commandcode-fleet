@@ -17,8 +17,8 @@
  * @module dsh-commandcode-go-provider/protocol
  */
 
-import { contentHasImage, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { llmFailure } from './llm-error.js'
+import { arch, platform } from 'node:os'
+import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import type {
   ContentBlock,
   FinishReason,
@@ -30,8 +30,8 @@ import type {
   ToolSchema,
   UserMessage,
 } from '@deepseek-ai/dsh-llm'
-import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
-import { platform, arch } from 'node:os'
+import { contentHasImage, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { llmFailure } from './llm-error.js'
 
 /**
  * Gateway version pinned to a known-good Command Code CLI release.
@@ -100,7 +100,10 @@ type CcUserPart = { type: 'text'; text: string } | { type: 'image'; image: strin
 
 type CcMessage =
   | { role: 'user'; content: string | CcUserPart[] }
-  | { role: 'assistant'; content: Array<{ type: 'text'; text: string } | { type: 'reasoning'; text: string } | CcToolCallContent> }
+  | {
+      role: 'assistant'
+      content: Array<{ type: 'text'; text: string } | { type: 'reasoning'; text: string } | CcToolCallContent>
+    }
   | { role: 'tool'; content: CcToolResultContent[] }
 
 /** Resolved request bytes per attachment id, prepared by the adapter before serialization. */
@@ -175,9 +178,10 @@ function allowsNull(schema: unknown): boolean {
 
 /** One optional property as the wire's nullable shape, hinting at the null. */
 function optionalAsNull(property: Record<string, unknown>): Record<string, unknown> {
-  const description = typeof property.description === 'string' && property.description.length > 0
-    ? `${property.description} ${NULL_ARGUMENT_HINT}`
-    : NULL_ARGUMENT_HINT
+  const description =
+    typeof property.description === 'string' && property.description.length > 0
+      ? `${property.description} ${NULL_ARGUMENT_HINT}`
+      : NULL_ARGUMENT_HINT
   return {
     anyOf: [
       { ...property, description },
@@ -200,9 +204,8 @@ function clientSchema(parameters: unknown): unknown {
     const properties: Record<string, unknown> = {}
     for (const [name, property] of Object.entries(parameters.properties)) {
       const declared = clientSchema(property)
-      properties[name] = !required.has(name) && isRecord(declared) && !allowsNull(declared)
-        ? optionalAsNull(declared)
-        : declared
+      properties[name] =
+        !required.has(name) && isRecord(declared) && !allowsNull(declared) ? optionalAsNull(declared) : declared
     }
     schema.properties = properties
   }
@@ -219,7 +222,7 @@ function clientSchema(parameters: unknown): unknown {
 function dropNullArguments(value: unknown, schema: unknown): unknown {
   if (Array.isArray(value)) {
     const items = isRecord(schema) ? schema.items : undefined
-    return value.map(entry => dropNullArguments(entry, items))
+    return value.map((entry) => dropNullArguments(entry, items))
   }
   if (!isRecord(value)) return value
   const properties = isRecord(schema) && isRecord(schema.properties) ? schema.properties : undefined
@@ -238,8 +241,8 @@ function dropNullArguments(value: unknown, schema: unknown): unknown {
 /** The flattened text of a message's content blocks. */
 function flattenText(blocks: readonly ContentBlock[]): string {
   return blocks
-    .filter(block => block.type === 'text')
-    .map(block => block.text)
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text)
     .join('')
 }
 
@@ -250,8 +253,10 @@ function flattenText(blocks: readonly ContentBlock[]): string {
  */
 function imageRefs(blocks: readonly ContentBlock[]): ImageAttachmentRef[] {
   return blocks
-    .filter((block): block is Extract<ContentBlock, { type: 'image' }> => block.type === 'image' && block.offloaded !== true)
-    .map(block => block.attachment)
+    .filter(
+      (block): block is Extract<ContentBlock, { type: 'image' }> => block.type === 'image' && block.offloaded !== true,
+    )
+    .map((block) => block.attachment)
 }
 
 /**
@@ -275,11 +280,13 @@ function toolResultOutput(result: ToolResultMessage): CcToolResultContent['outpu
  * satisfy downstream model validators.
  */
 function sanitizeToolCallId(id: string): string {
-  const head = id.includes('|') ? id.split('|')[0]! : id
+  const head = id.includes('|') ? (id.split('|')[0] ?? id) : id
   return head.length > 64 ? head.slice(0, 64) : head
 }
 
-function serializeAssistant(message: Extract<RequestMessage, { role: 'assistant' }>): Extract<CcMessage, { role: 'assistant' }> {
+function serializeAssistant(
+  message: Extract<RequestMessage, { role: 'assistant' }>,
+): Extract<CcMessage, { role: 'assistant' }> {
   const parts: Extract<CcMessage, { role: 'assistant' }>['content'] = []
   for (const block of message.content) {
     if (block.type === 'text') {
@@ -333,9 +340,11 @@ function serializeUser(message: UserMessage | RequestUserInput, images: RequestI
     else if (block.type === 'image') parts.push(imagePart(block.attachment, images))
   }
   if (parts.length === 0) return []
-  return [parts.every(part => part.type === 'text')
-    ? { role: 'user', content: parts.map(part => (part as { text: string }).text).join('') }
-    : { role: 'user', content: parts }]
+  return [
+    parts.every((part) => part.type === 'text')
+      ? { role: 'user', content: parts.map((part) => (part as { text: string }).text).join('') }
+      : { role: 'user', content: parts },
+  ]
 }
 
 /**
@@ -360,18 +369,22 @@ function serializeTool(
   toolNames: ReadonlyMap<string, string>,
 ): CcMessage[] {
   const toolCallId = sanitizeToolCallId(message.toolCallId)
-  const wire: CcMessage[] = [{
-    role: 'tool',
-    content: [{
-      type: 'tool-result',
-      toolCallId,
-      toolName: toolNames.get(toolCallId) ?? 'unknown',
-      output: toolResultOutput(message),
-    }],
-  }]
+  const wire: CcMessage[] = [
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId,
+          toolName: toolNames.get(toolCallId) ?? 'unknown',
+          output: toolResultOutput(message),
+        },
+      ],
+    },
+  ]
   const refs = imageRefs(message.content)
   if (refs.length > 0) {
-    wire.push({ role: 'user', content: refs.map(ref => imagePart(ref, images)) })
+    wire.push({ role: 'user', content: refs.map((ref) => imagePart(ref, images)) })
   }
   return wire
 }
@@ -386,10 +399,7 @@ export function collectRequestImages(messages: readonly RequestMessage[]): Image
   const refs = new Map<string, ImageAttachmentRef>()
   for (const message of messages) {
     if (message.role !== 'user' && message.role !== 'tool' && contentHasImage(message.content)) {
-      throw new LlmError(
-        `a ${message.role} message carries an image the gateway cannot replay`,
-        'UNSUPPORTED_CONTENT',
-      )
+      throw new LlmError(`a ${message.role} message carries an image the gateway cannot replay`, 'UNSUPPORTED_CONTENT')
     }
     for (const ref of imageRefs(message.content)) refs.set(ref.attachmentId, ref)
   }
@@ -402,10 +412,12 @@ export function collectRequestImages(messages: readonly RequestMessage[]): Image
  * carrying text keep their position.
  */
 function isImageOnlyUserTurn(turn: CcMessage): boolean {
-  return turn.role === 'user'
-    && Array.isArray(turn.content)
-    && turn.content.length > 0
-    && turn.content.every(part => part.type === 'image')
+  return (
+    turn.role === 'user' &&
+    Array.isArray(turn.content) &&
+    turn.content.length > 0 &&
+    turn.content.every((part) => part.type === 'image')
+  )
 }
 
 /** Build the gateway request envelope for one harness call. */
@@ -422,8 +434,7 @@ export function buildRequest(options: GenerateOptions, images?: RequestImages): 
     if (deferred.length > 0) messages.push(...deferred.splice(0))
   }
   const pushTurn = (turn: CcMessage): void => {
-    if (isImageOnlyUserTurn(turn)
-      && (messages[messages.length - 1]?.role === 'tool' || deferred.length > 0)) {
+    if (isImageOnlyUserTurn(turn) && (messages[messages.length - 1]?.role === 'tool' || deferred.length > 0)) {
       deferred.push(turn)
       return
     }
@@ -449,10 +460,7 @@ export function buildRequest(options: GenerateOptions, images?: RequestImages): 
         // The gateway has one static tool list per request and no tool-update
         // channel, so a mid-conversation declaration change cannot be honoured.
         // Refusing loud beats silently serving a stale tool list.
-        throw new LlmError(
-          'the gateway cannot represent a developer tool-change message',
-          'UNSUPPORTED_CONTENT',
-        )
+        throw new LlmError('the gateway cannot represent a developer tool-change message', 'UNSUPPORTED_CONTENT')
       case 'assistant':
         pushTurn(serializeAssistant(message))
         break
@@ -465,12 +473,11 @@ export function buildRequest(options: GenerateOptions, images?: RequestImages): 
   }
   flushDeferred()
 
-  const tools: CcTool[] = (options.tools ?? [])
-    .map((tool: ToolSchema) => ({
-      name: tool.name,
-      ...tool.description === undefined ? {} : { description: tool.description },
-      input_schema: clientSchema(tool.parameters),
-    }))
+  const tools: CcTool[] = (options.tools ?? []).map((tool: ToolSchema) => ({
+    name: tool.name,
+    ...(tool.description === undefined ? {} : { description: tool.description }),
+    input_schema: clientSchema(tool.parameters),
+  }))
 
   const params: CcRequestEnvelope['params'] = {
     model: options.model,
@@ -521,7 +528,7 @@ export interface ChunkState {
   /** Accumulated delta text per open block index. */
   texts: Map<number, string>
   /** Accumulated tool-call identity and raw arguments per open block index. */
-  toolCalls: Map<number, { id: string, name?: string, arguments: string }>
+  toolCalls: Map<number, { id: string; name?: string; arguments: string }>
   /** Open textual block type per block index (cleared by the matching end event). */
   openTextual: Map<number, 'text' | 'reasoning'>
   /** Whether a `usage` chunk was already emitted (`finish-step` precedes `finish`). */
@@ -532,7 +539,14 @@ export interface ChunkState {
 
 /** Fresh translation state for one gateway stream. */
 export function chunkState(toolSchemas?: ReadonlyMap<string, unknown>): ChunkState {
-  return { blockIndex: 0, texts: new Map(), toolCalls: new Map(), openTextual: new Map(), usageSeen: false, toolSchemas }
+  return {
+    blockIndex: 0,
+    texts: new Map(),
+    toolCalls: new Map(),
+    openTextual: new Map(),
+    usageSeen: false,
+    toolSchemas,
+  }
 }
 
 function closeTextual(state: ChunkState, index: number, type: 'text' | 'reasoning'): StreamChunk[] {
@@ -558,10 +572,7 @@ function closeLatest(state: ChunkState, type: 'text' | 'reasoning'): StreamChunk
  * Translate one gateway stream event into one or more harness StreamChunks.
  * @returns an empty array when the event has no harness representation.
  */
-export function eventToChunks(
-  event: CcStreamEvent,
-  state: ChunkState,
-): StreamChunk[] {
+export function eventToChunks(event: CcStreamEvent, state: ChunkState): StreamChunk[] {
   const chunks: StreamChunk[] = []
   switch (event.type) {
     case 'text-start': {
@@ -599,9 +610,8 @@ export function eventToChunks(
       break
     }
     case 'tool-call': {
-      const callId = typeof event.toolCallId === 'string' ? event.toolCallId
-        : typeof event.id === 'string' ? event.id
-          : ''
+      const callId =
+        typeof event.toolCallId === 'string' ? event.toolCallId : typeof event.id === 'string' ? event.id : ''
       const name = typeof event.toolName === 'string' ? event.toolName : undefined
       const raw = event.input ?? event.args ?? event.arguments
       const declared = name === undefined ? undefined : state.toolSchemas?.get(name)
@@ -619,7 +629,7 @@ export function eventToChunks(
         type: 'tool-call-delta',
         index: state.blockIndex,
         id: ToolCallId(id),
-        ...name === undefined ? {} : { name },
+        ...(name === undefined ? {} : { name }),
         argumentsDelta,
       })
       // The gateway emits each tool call as one complete event, so the block
@@ -627,7 +637,12 @@ export function eventToChunks(
       chunks.push({
         type: 'block-end',
         index: state.blockIndex,
-        block: { type: 'tool-call', id: ToolCallId(id), name: name ?? known?.name ?? '', arguments: state.toolCalls.get(state.blockIndex)?.arguments ?? argumentsDelta },
+        block: {
+          type: 'tool-call',
+          id: ToolCallId(id),
+          name: name ?? known?.name ?? '',
+          arguments: state.toolCalls.get(state.blockIndex)?.arguments ?? argumentsDelta,
+        },
       })
       state.toolCalls.delete(state.blockIndex)
       break
@@ -668,23 +683,26 @@ export function eventToChunks(
 }
 
 /** The harness usage of a gateway step/finish usage payload, if recognizable. */
-function finishUsage(raw: unknown): { inputTokens: number, outputTokens: number, cacheReadTokens?: number, reasoningTokens?: number } | undefined {
-  const usage = isRecord(raw) ? raw as unknown as CcUsage : undefined
+function finishUsage(
+  raw: unknown,
+): { inputTokens: number; outputTokens: number; cacheReadTokens?: number; reasoningTokens?: number } | undefined {
+  const usage = isRecord(raw) ? (raw as unknown as CcUsage) : undefined
   if (!usage) return undefined
   const inputDetails = isRecord(usage.inputTokenDetails) ? usage.inputTokenDetails : undefined
   const outputDetails = isRecord(usage.outputTokenDetails) ? usage.outputTokenDetails : undefined
   const cacheRead = inputDetails?.cacheReadTokens
   const totalInput = usage.inputTokens
   const noCache = inputDetails?.noCacheTokens
-  const inputTokens = noCache ?? (totalInput !== undefined && cacheRead !== undefined
-    ? Math.max(0, totalInput - cacheRead)
-    : totalInput) ?? 0
+  const inputTokens =
+    noCache ??
+    (totalInput !== undefined && cacheRead !== undefined ? Math.max(0, totalInput - cacheRead) : totalInput) ??
+    0
   const outputTokens = usage.outputTokens ?? outputDetails?.textTokens ?? 0
   return {
     inputTokens,
     outputTokens,
-    ...cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {},
-    ...outputDetails?.reasoningTokens !== undefined ? { reasoningTokens: outputDetails.reasoningTokens } : {},
+    ...(cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {}),
+    ...(outputDetails?.reasoningTokens !== undefined ? { reasoningTokens: outputDetails.reasoningTokens } : {}),
   }
 }
 
@@ -718,7 +736,7 @@ function parseEventLine(line: string): CcStreamEvent | undefined {
   } catch {
     return undefined
   }
-  return isRecord(parsed) && typeof parsed.type === 'string' ? parsed as unknown as CcStreamEvent : undefined
+  return isRecord(parsed) && typeof parsed.type === 'string' ? (parsed as unknown as CcStreamEvent) : undefined
 }
 
 /**
@@ -733,8 +751,9 @@ export async function* parseEventStream(stream: ReadableStream<Uint8Array>): Asy
     while (true) {
       const { done, value } = await reader.read()
       buffer += done ? '' : decoder.decode(value, { stream: !done })
-      let newline: number
-      while ((newline = buffer.indexOf('\n')) !== -1) {
+      while (true) {
+        const newline = buffer.indexOf('\n')
+        if (newline === -1) break
         const line = buffer.slice(0, newline).trim()
         buffer = buffer.slice(newline + 1)
         const event = parseEventLine(line)
@@ -767,19 +786,19 @@ function nonEmptyString(value: unknown): string | undefined {
  * responseBody,…}}` line — there is no HTTP status left to report, so
  * dropping the event would end the turn with nothing but "stream ended".
  */
-export function streamErrorDetail(event: CcStreamEvent): { detail: string, status?: number } {
+export function streamErrorDetail(event: CcStreamEvent): { detail: string; status?: number } {
   const error = isRecord(event.error) ? event.error : event
   const body = nonEmptyString(error.responseBody)
-  const message = nonEmptyString(error.message)
-    ?? (body === undefined ? undefined : gatewayErrorDetail(body))
-    ?? JSON.stringify(event)
-  const status = typeof error.statusCode === 'number' && Number.isInteger(error.statusCode)
-    ? error.statusCode
-    : undefined
+  const message =
+    nonEmptyString(error.message) ??
+    (body === undefined ? undefined : gatewayErrorDetail(body)) ??
+    JSON.stringify(event)
+  const status =
+    typeof error.statusCode === 'number' && Number.isInteger(error.statusCode) ? error.statusCode : undefined
   const detail = body === undefined || message.includes(body) ? message : `${message}: ${body}`
   return {
     detail: detail.slice(0, MAX_ERROR_BODY_CHARS),
-    ...status === undefined ? {} : { status },
+    ...(status === undefined ? {} : { status }),
   }
 }
 
@@ -803,7 +822,7 @@ export function gatewayErrorDetail(body: string): string | undefined {
   }
   const envelope = isRecord(parsed) && isRecord(parsed.error) ? parsed.error : parsed
   const message = isRecord(envelope)
-    ? nonEmptyString(envelope.message) ?? nonEmptyString(envelope.detail)
+    ? (nonEmptyString(envelope.message) ?? nonEmptyString(envelope.detail))
     : nonEmptyString(envelope)
   if (message === undefined) return trimmed.slice(0, MAX_ERROR_BODY_CHARS)
   const code = isRecord(envelope) ? nonEmptyString(envelope.code) : undefined

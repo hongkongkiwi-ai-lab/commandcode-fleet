@@ -5,18 +5,17 @@ on:
     branches: [main]
   pull_request:
 
-jobs:
-  opencode:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: node --check packages/opencode/index.js
+permissions:
+  contents: read
 
-  dsh:
+jobs:
+  node:
+    name: Node ${{ matrix.node }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -24,12 +23,16 @@ jobs:
           version: 11
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - name: Verify committed DSH build output
+        if: matrix.node == 24
+        run: git diff --exit-code -- packages/dsh/lib
 
-  proxy:
+  rust:
+    name: Rust
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -37,7 +40,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: packages/proxy
+      - run: cargo fmt -- --check
+      - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --locked

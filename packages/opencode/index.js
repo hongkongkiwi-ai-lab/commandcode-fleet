@@ -272,7 +272,9 @@ function syncActive(ctx, integrationID, credentialID) {
     const result = activate.call(ctx.credential, { credentialID })
     markActiveCached(integrationID, credentialID)
     if (result && typeof result.catch === "function") {
-      result.catch((error) => log(`credential activate failed: ${error instanceof Error ? error.message : String(error)}`))
+      result.catch((error) =>
+        log(`credential activate failed: ${error instanceof Error ? error.message : String(error)}`),
+      )
     }
   } catch (error) {
     log(`credential activate failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -500,7 +502,11 @@ function detectWindow(text, rateLimit) {
   if (/five[- ]?hour|rolling\s*5|\b5[- ]?h(?:our)?s?\b/i.test(text)) return "five_hour"
   if (/daily|24[- ]?hour|\b24\s*h(?:our)?s?\b/i.test(text)) return "daily"
   if (/monthly|30[- ]?day|billing period/i.test(text)) return "monthly"
-  if (/premium_credits_exhausted|usage_exceeded|insufficient\s+(?:credits?|quota|balance)|spend\s*cap|credit limit|extra usage|top up/i.test(text)) {
+  if (
+    /premium_credits_exhausted|usage_exceeded|insufficient\s+(?:credits?|quota|balance)|spend\s*cap|credit limit|extra usage|top up/i.test(
+      text,
+    )
+  ) {
     return "billing"
   }
   return "unknown"
@@ -556,9 +562,7 @@ function classifyError(error, now = Date.now()) {
   }
 
   if (type === "provider.rate-limit" || status === 429) {
-    const retryAfter = clampRetryAfter(
-      typeof error?.retryAfterMs === "number" ? error.retryAfterMs : undefined,
-    )
+    const retryAfter = clampRetryAfter(typeof error?.retryAfterMs === "number" ? error.retryAfterMs : undefined)
     const resetAt = parseResetAt(text, rateLimit, now)
     return { kind: "cooldown", reason: "rate-limit", until: resetAt ?? now + (retryAfter ?? 60_000), message }
   }
@@ -656,17 +660,25 @@ function formatState(state, integrationID, accounts, activeID) {
     const flags = []
     if (integration.current === account.id) flags.push("current")
     if (activeID === account.id) flags.push("native-active")
-    if (accountState.disabled) flags.push(`disabled${accountState.disabledReason ? `:${accountState.disabledReason}` : ""}`)
+    if (accountState.disabled)
+      flags.push(`disabled${accountState.disabledReason ? `:${accountState.disabledReason}` : ""}`)
     if (!health.healthy && !accountState.disabled) flags.push(health.reason)
     const quotas = []
     for (const [scope, quota] of Object.entries(accountState.quota)) {
       if (quota.until > now) quotas.push(`${scope}:${quota.reason} until ${new Date(quota.until).toISOString()}`)
     }
     if (accountState.cooldownUntil && accountState.cooldownUntil > now) {
-      quotas.push(`cooldown:${accountState.cooldownReason ?? "?"} until ${new Date(accountState.cooldownUntil).toISOString()}`)
+      quotas.push(
+        `cooldown:${accountState.cooldownReason ?? "?"} until ${new Date(accountState.cooldownUntil).toISOString()}`,
+      )
     }
-    const last = accountState.lastStatus !== undefined ? ` last=${accountState.lastStatus}/${accountState.lastErrorType ?? ""}` : ""
-    lines.push(`  ${account.label} (${account.id}) [${flags.join(", ") || "healthy"}]${quotas.length ? ` ${quotas.join("; ")}` : ""}${last}`)
+    const last =
+      accountState.lastStatus !== undefined
+        ? ` last=${accountState.lastStatus}/${accountState.lastErrorType ?? ""}`
+        : ""
+    lines.push(
+      `  ${account.label} (${account.id}) [${flags.join(", ") || "healthy"}]${quotas.length ? ` ${quotas.join("; ")}` : ""}${last}`,
+    )
   }
   return lines.join("\n")
 }
@@ -698,7 +710,7 @@ async function registerTool(ctx) {
               ? data.providerID.trim()
               : providerIds.has(COMMANDCODE_PROVIDER_ID)
                 ? COMMANDCODE_PROVIDER_ID
-                : [...providerIds][0] ?? COMMANDCODE_PROVIDER_ID
+                : ([...providerIds][0] ?? COMMANDCODE_PROVIDER_ID)
           const integrationID = await resolveIntegrationID(ctx, providerID)
           const state = getState()
           const integration = ensureIntegration(state, integrationID)
@@ -716,7 +728,9 @@ async function registerTool(ctx) {
             if (!account) return { content: "Provide credentialID or label from status." }
             integration.current = account.id
             persist()
-            return { content: `Current account: ${account.label}\n${formatState(state, integrationID, accounts, activeID)}` }
+            return {
+              content: `Current account: ${account.label}\n${formatState(state, integrationID, accounts, activeID)}`,
+            }
           }
           if (action === "enable" || action === "disable") {
             const account = findAccount()
@@ -817,3 +831,5 @@ export default {
     return () => controller.abort()
   },
 }
+
+export { classifyError, configuredProviders, detectWindow, parseResetAt, parseRetryAfter }

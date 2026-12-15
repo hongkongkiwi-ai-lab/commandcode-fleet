@@ -94,10 +94,7 @@ fn walk_find<'a>(value: &'a Value, key: &str, depth: usize) -> Option<&'a Value>
 }
 
 fn json_string(value: &Value, pointer: &str) -> Option<String> {
-    value
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .map(str::to_string)
+    value.pointer(pointer).and_then(Value::as_str).map(str::to_string)
 }
 
 fn bound_future(ms: u64, now: u64) -> Option<u64> {
@@ -171,10 +168,7 @@ fn parse_reset_at(text: &str, rate_limit: Option<&Value>, now: u64) -> Option<u6
 }
 
 pub fn detect_window(text: &str, rate_limit: Option<&Value>) -> String {
-    if let Some(explicit) = rate_limit
-        .and_then(|rl| rl.get("window"))
-        .and_then(Value::as_str)
-    {
+    if let Some(explicit) = rate_limit.and_then(|rl| rl.get("window")).and_then(Value::as_str) {
         let lower = explicit.to_ascii_lowercase();
         if lower == "fivehour" || lower == "five_hour" || lower == "5h" {
             return "five_hour".to_string();
@@ -188,7 +182,12 @@ pub fn detect_window(text: &str, rate_limit: Option<&Value>) -> String {
     }
     let lower = text.to_ascii_lowercase();
     if lower.contains("usage limit for your plan") {
-        return if lower.contains("weekly") { "weekly" } else { "five_hour" }.to_string();
+        return if lower.contains("weekly") {
+            "weekly"
+        } else {
+            "five_hour"
+        }
+        .to_string();
     }
     if lower.contains("weekly") || lower.contains("7-day") || lower.contains("7 day") || lower.contains("seven-day") {
         return "weekly".to_string();
@@ -254,14 +253,11 @@ pub fn classify_failure(info: &FailureInfo, now: u64) -> Option<Classification> 
     let parsed = parse_json_body(&info.body);
     let code = parsed
         .as_ref()
-        .and_then(|value| {
-            json_string(value, "/error/code")
-                .or_else(|| json_string(value, "/code"))
-        })
+        .and_then(|value| json_string(value, "/error/code").or_else(|| json_string(value, "/code")))
         .unwrap_or_default();
-    let parsed_message = parsed.as_ref().and_then(|value| {
-        json_string(value, "/error/message").or_else(|| json_string(value, "/message"))
-    });
+    let parsed_message = parsed
+        .as_ref()
+        .and_then(|value| json_string(value, "/error/message").or_else(|| json_string(value, "/message")));
     let message_raw = info
         .message
         .clone()
@@ -273,7 +269,10 @@ pub fn classify_failure(info: &FailureInfo, now: u64) -> Option<Classification> 
 
     // Go-plan accounts have no Provider API access; that is not an account
     // failure — surface the upstream error instead of disabling the account.
-    if lower.contains("upgrade_required") || lower.contains("doesn't include api access") || lower.contains("does not include api access") {
+    if lower.contains("upgrade_required")
+        || lower.contains("doesn't include api access")
+        || lower.contains("does not include api access")
+    {
         return None;
     }
 
@@ -433,7 +432,8 @@ mod tests {
         let upgrade = FailureInfo {
             status: 403,
             retry_after_ms: None,
-            body: "{\"error\":{\"code\":\"upgrade_required\",\"message\":\"Your Go plan doesn't include API access\"}}".to_string(),
+            body: "{\"error\":{\"code\":\"upgrade_required\",\"message\":\"Your Go plan doesn't include API access\"}}"
+                .to_string(),
             message: None,
         };
         assert!(classify_failure(&upgrade, now).is_none());

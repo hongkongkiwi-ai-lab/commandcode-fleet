@@ -77,9 +77,7 @@ fn streaming_response(
     headers: &HeaderMap,
     stream: impl futures_util::Stream<Item = reqwest::Result<Bytes>> + Send + 'static,
 ) -> Response {
-    let mapped = stream.map(|result| {
-        result.map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))
-    });
+    let mapped = stream.map(|result| result.map_err(std::io::Error::other));
     let mut builder = Response::builder().status(status);
     if let Some(content_type) = headers.get(header::CONTENT_TYPE) {
         builder = builder.header(header::CONTENT_TYPE, content_type.clone());
@@ -124,12 +122,7 @@ async fn proxy(state: AppState, request: Request, subpath: &'static str) -> Resp
     };
     let model = serde_json::from_slice::<Value>(&body)
         .ok()
-        .and_then(|value| {
-            value
-                .get("model")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
+        .and_then(|value| value.get("model").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default();
 
     let account_ids = state.config.account_ids();
@@ -166,10 +159,7 @@ async fn proxy(state: AppState, request: Request, subpath: &'static str) -> Resp
                 };
                 let classification = state.pool.record_failure(&account_id, &model, &info);
                 if classification.is_some() {
-                    eprintln!(
-                        "[proxy] account {account_id} failed ({}), rotating",
-                        info.status
-                    );
+                    eprintln!("[proxy] account {account_id} failed ({}), rotating", info.status);
                     last_response = Some(buffered_response(status, &upstream_headers, upstream_body));
                     continue;
                 }
@@ -197,12 +187,8 @@ async fn proxy(state: AppState, request: Request, subpath: &'static str) -> Resp
             }
         }
     }
-    last_response.unwrap_or_else(|| {
-        error_response(
-            StatusCode::BAD_GATEWAY,
-            "no healthy Command Code account available",
-        )
-    })
+    last_response
+        .unwrap_or_else(|| error_response(StatusCode::BAD_GATEWAY, "no healthy Command Code account available"))
 }
 
 async fn chat_completions(State(state): State<AppState>, request: Request) -> Response {
@@ -229,10 +215,7 @@ async fn models(State(state): State<AppState>) -> Response {
         let Some(account) = state.accounts.get(&account_id) else {
             continue;
         };
-        let builder = state
-            .client
-            .request(Method::GET, &url)
-            .bearer_auth(&account.api_key);
+        let builder = state.client.request(Method::GET, &url).bearer_auth(&account.api_key);
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();
@@ -270,18 +253,12 @@ async fn models(State(state): State<AppState>) -> Response {
                 if classification.is_some() {
                     continue;
                 }
-                return last_response.unwrap_or_else(|| {
-                    error_response(StatusCode::BAD_GATEWAY, "upstream error")
-                });
+                return last_response.unwrap_or_else(|| error_response(StatusCode::BAD_GATEWAY, "upstream error"));
             }
         }
     }
-    last_response.unwrap_or_else(|| {
-        error_response(
-            StatusCode::BAD_GATEWAY,
-            "no healthy Command Code account available",
-        )
-    })
+    last_response
+        .unwrap_or_else(|| error_response(StatusCode::BAD_GATEWAY, "no healthy Command Code account available"))
 }
 
 async fn health(State(state): State<AppState>) -> Response {

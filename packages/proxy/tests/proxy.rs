@@ -85,35 +85,18 @@ async fn rotates_on_permission_failure_and_sticks_to_next_account() {
 
     let url = format!("http://{addr}/v1/chat/completions");
     let body = json!({"model": "m", "messages": []});
-    let response = client
-        .post(&url)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
+    let response = client.post(&url).json(&body).send().await.unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::OK);
-    assert_eq!(
-        response.text().await.unwrap(),
-        r#"{"ok":true}"#
-    );
-    assert_eq!(
-        seen.lock().unwrap().clone(),
-        vec!["Bearer bad-key", "Bearer good-key"]
-    );
+    assert_eq!(response.text().await.unwrap(), r#"{"ok":true}"#);
+    assert_eq!(seen.lock().unwrap().clone(), vec!["Bearer bad-key", "Bearer good-key"]);
 
     // Second request sticks to the healthy account without touching the disabled one.
     seen.lock().unwrap().clear();
-    let response = client
-        .post(&url)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
+    let response = client.post(&url).json(&body).send().await.unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     assert_eq!(seen.lock().unwrap().clone(), vec!["Bearer good-key"]);
 
-    let state: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(state_path).unwrap()).unwrap();
+    let state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(state_path).unwrap()).unwrap();
     assert_eq!(state["integrations"]["commandcode"]["current"], "second");
     assert_eq!(
         state["integrations"]["commandcode"]["accounts"]["first"]["disabled"],

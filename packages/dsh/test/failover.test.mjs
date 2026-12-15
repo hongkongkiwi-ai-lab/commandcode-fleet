@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { FailoverPool, classifyFailoverError } from '../lib/failover.js'
+import { classifyFailoverError, FailoverPool } from '../lib/failover.js'
 
 const now = Date.now()
 const mkAccount = (id) => ({ id, connection: {}, resolveApiKey: async () => `key-${id}` })
@@ -56,21 +56,32 @@ test('sticky order drains current account then rotates back', () => {
     const pool = new FailoverPool({ statePath })
     const a = mkAccount('a')
     const b = mkAccount('b')
-    assert.deepEqual(pool.order('commandcode', 'model', [a, b]).map((x) => x.id), ['a', 'b'])
+    assert.deepEqual(
+      pool.order('commandcode', 'model', [a, b]).map((x) => x.id),
+      ['a', 'b'],
+    )
     pool.recordFailure('commandcode', 'model', 'a', {
       code: 'RATE_LIMIT',
       failure: { status: 429 },
       message: 'usage limit for your plan',
-      providerResponseBody: JSON.stringify({ error: { rateLimit: { window: 'weekly', reset: Math.floor((now + 7_200_000) / 1000) } } }),
+      providerResponseBody: JSON.stringify({
+        error: { rateLimit: { window: 'weekly', reset: Math.floor((now + 7_200_000) / 1000) } },
+      }),
     })
-    assert.deepEqual(pool.order('commandcode', 'model', [a, b]).map((x) => x.id), ['b'])
+    assert.deepEqual(
+      pool.order('commandcode', 'model', [a, b]).map((x) => x.id),
+      ['b'],
+    )
     pool.recordFailure('commandcode', 'model', 'b', {
       code: 'PERMISSION',
       failure: { status: 403 },
       message: 'MODEL_NOT_IN_PLAN: x',
     })
     // Both unavailable: adapter tries them in sticky order and surfaces the error.
-    assert.deepEqual(pool.order('commandcode', 'model', [a, b]).map((x) => x.id), ['b', 'a'])
+    assert.deepEqual(
+      pool.order('commandcode', 'model', [a, b]).map((x) => x.id),
+      ['b', 'a'],
+    )
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

@@ -14,6 +14,26 @@
  * @module dsh-commandcode-go-provider/adapter
  */
 
+import type {
+  AttachmentStore,
+  ImageAttachmentRef,
+  ImageRequestTarget,
+  RequestImageAttachment,
+} from '@deepseek-ai/dsh-attachment'
+import { requestImageDimensions } from '@deepseek-ai/dsh-attachment'
+import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
+import type {
+  GenerateOptions,
+  ImageAttachmentAccess,
+  ImageBlock,
+  LlmModelInfo,
+  LlmModelReasoningInfo,
+  LlmProviderInfo,
+  LlmResolvedModelInfo,
+  RequestMessage,
+  ResolvedRetryPolicy,
+  StreamChunk,
+} from '@deepseek-ai/dsh-llm'
 import {
   attributionHeaders,
   CONTEXT_WINDOW_EXCEEDED_CODE,
@@ -28,24 +48,11 @@ import {
   QUOTA_EXCEEDED_CODE,
   ReasoningEffortId,
   requiredImageOffload,
-  resolveImageAttachmentAccess,
 } from '@deepseek-ai/dsh-llm'
-import type {
-  GenerateOptions,
-  ImageAttachmentAccess,
-  ImageBlock,
-  LlmModelInfo,
-  LlmModelReasoningInfo,
-  LlmProviderInfo,
-  LlmResolvedModelInfo,
-  RequestMessage,
-  ResolvedRetryPolicy,
-  StreamChunk,
-} from '@deepseek-ai/dsh-llm'
-import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
-import { requestImageDimensions } from '@deepseek-ai/dsh-attachment'
-import type { AttachmentStore, ImageAttachmentRef, ImageRequestTarget, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import type { FailoverAccount } from './failover.js'
+import { llmFailure } from './llm-error.js'
+import type { RequestImages } from './protocol.js'
 import {
   buildRequest,
   CC_VERSION,
@@ -58,9 +65,6 @@ import {
   parseEventStream,
   streamErrorDetail,
 } from './protocol.js'
-import type { RequestImages } from './protocol.js'
-import type { FailoverAccount } from './failover.js'
-import { llmFailure } from './llm-error.js'
 
 /** One catalog model advertised by the adapter. */
 export interface CommandCodeGoModel {
@@ -161,9 +165,7 @@ const STREAM_IDLE_TIMEOUT_CODE = 'LLM_STREAM_IDLE_TIMEOUT'
 let http1Dispatcher: Promise<unknown> | undefined
 
 function gatewayDispatcher(): Promise<unknown> {
-  http1Dispatcher ??= import('undici')
-    .then(({ Agent }) => new Agent({ allowH2: false }))
-    .catch(() => undefined)
+  http1Dispatcher ??= import('undici').then(({ Agent }) => new Agent({ allowH2: false })).catch(() => undefined)
   return http1Dispatcher
 }
 
@@ -190,7 +192,7 @@ function requestImageTarget(ref: ImageAttachmentRef): ImageRequestTarget {
   } as ImageRequestTarget
 }
 
-function effortInfo(effort: string): { id: ReturnType<typeof ReasoningEffortId>, name: string } {
+function effortInfo(effort: string): { id: ReturnType<typeof ReasoningEffortId>; name: string } {
   return { id: ReasoningEffortId(effort), name: GATEWAY_EFFORTS[effort] ?? effort }
 }
 
@@ -205,14 +207,15 @@ function base64Length(bytes: number): number {
 }
 
 /** Exact base64 length of one attachment's resolved request version. */
-function requestImageVersions(
-  versions: readonly RequestImageAttachment[],
-): (block: ImageBlock) => number {
-  const lengths = new Map(versions.map(version => [version.attachment.attachmentId, version.bytes]))
+function requestImageVersions(versions: readonly RequestImageAttachment[]): (block: ImageBlock) => number {
+  const lengths = new Map(versions.map((version) => [version.attachment.attachmentId, version.bytes]))
   return (block) => {
     const bytes = lengths.get(block.attachment.attachmentId)
     if (bytes === undefined) {
-      throw llmFailure(`no request bytes resolved for image attachment ${block.attachment.attachmentId}`, 'MISSING_ATTACHMENT')
+      throw llmFailure(
+        `no request bytes resolved for image attachment ${block.attachment.attachmentId}`,
+        'MISSING_ATTACHMENT',
+      )
     }
     return base64Length(bytes)
   }
@@ -227,7 +230,7 @@ function modelInfo(provider: string, model: CommandCodeGoModel): LlmModelInfo {
     // nothing rather than guessing the endpoint (the two wrong answers do not
     // cost the same: over-claiming leaves a durable message no request can
     // replay, under-claiming refuses the image while it is still cheap).
-    ...model.imageInput === undefined ? {} : { inputModalities: model.imageInput ? ['text', 'image'] : ['text'] },
+    ...(model.imageInput === undefined ? {} : { inputModalities: model.imageInput ? ['text', 'image'] : ['text'] }),
   }
 }
 
@@ -242,13 +245,10 @@ function modelInfo(provider: string, model: CommandCodeGoModel): LlmModelInfo {
  * pinned either: absence preserves the gateway's own.
  */
 function reasoningFor(model: CommandCodeGoModel | undefined): LlmModelReasoningInfo | undefined {
-  const levels = (model?.efforts ?? []).filter(effort => effort in GATEWAY_EFFORTS)
+  const levels = (model?.efforts ?? []).filter((effort) => effort in GATEWAY_EFFORTS)
   if (levels.length === 0) return undefined
   return {
-    efforts: [
-      { id: ReasoningEffortId('off'), name: 'Off' },
-      ...levels.map(effortInfo),
-    ],
+    efforts: [{ id: ReasoningEffortId('off'), name: 'Off' }, ...levels.map(effortInfo)],
   }
 }
 
@@ -285,20 +285,26 @@ export class CommandCodeGoAdapter extends LlmAdapter {
     if (attachments === undefined) {
       throw new LlmError('image input requires the durable attachment service', 'UNSUPPORTED_CONTENT')
     }
-    const versions = await Promise.all(refs.map(ref => attachments.readImageRequest(ref, requestImageTarget(ref), signal)))
-    const offloadImages = requiredImageOffload(messages, {
-      representation: 'base64',
-      maxBytes: maxRequestImageBytes,
-    }, requestImageVersions(versions))
+    const versions = await Promise.all(
+      refs.map((ref) => attachments.readImageRequest(ref, requestImageTarget(ref), signal)),
+    )
+    const offloadImages = requiredImageOffload(
+      messages,
+      {
+        representation: 'base64',
+        maxBytes: maxRequestImageBytes,
+      },
+      requestImageVersions(versions),
+    )
     if (offloadImages > 0) {
       throw new LlmError(
-        `commandcode-go request images exceed the ${maxRequestImageBytes}-byte base64 budget;`
-        + ` ${offloadImages} more oldest occurrence(s) must be offloaded.`,
+        `commandcode-go request images exceed the ${maxRequestImageBytes}-byte base64 budget;` +
+          ` ${offloadImages} more oldest occurrence(s) must be offloaded.`,
         IMAGE_OFFLOAD_REQUIRED_CODE,
         { offloadImages },
       )
     }
-    return new Map(versions.map(version => [version.attachment.attachmentId, version]))
+    return new Map(versions.map((version) => [version.attachment.attachmentId, version]))
   }
 
   /**
@@ -309,12 +315,14 @@ export class CommandCodeGoAdapter extends LlmAdapter {
   private requestMessages(messages: RequestMessage[]): RequestMessage[] {
     const attachments = this.config.resolveAttachments?.()
     const resolveImageAccess = this.config.resolveImageAccess
-    const projected = projectOffloadedImages(messages, (ref) => offloadedImageText(
-      ref,
-      attachments === undefined || resolveImageAccess === undefined
-        ? undefined
-        : resolveImageAccess(attachments, ref),
-    ))
+    const projected = projectOffloadedImages(messages, (ref) =>
+      offloadedImageText(
+        ref,
+        attachments === undefined || resolveImageAccess === undefined
+          ? undefined
+          : resolveImageAccess(attachments, ref),
+      ),
+    )
     return projected === messages ? messages : [...projected]
   }
 
@@ -327,29 +335,24 @@ export class CommandCodeGoAdapter extends LlmAdapter {
   }
 
   override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
-    return Promise.resolve(this.config.account(provider).models.map(model => modelInfo(provider, model)))
+    return Promise.resolve(this.config.account(provider).models.map((model) => modelInfo(provider, model)))
   }
 
-  override resolveModel(
-    provider: string,
-    model: string,
-    _signal?: AbortSignal,
-  ): Promise<LlmResolvedModelInfo> {
+  override resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     const connection = this.config.account(provider)
-    const configured = connection.models.find(entry => entry.id === model)
-    const info = configured === undefined
-      ? modelInfo(provider, { id: model, name: model })
-      : modelInfo(provider, configured)
+    const configured = connection.models.find((entry) => entry.id === model)
+    const info =
+      configured === undefined ? modelInfo(provider, { id: model, name: model }) : modelInfo(provider, configured)
     const reasoning = reasoningFor(configured)
     return Promise.resolve({
       ...info,
       context: { contextWindow: configured?.contextWindow ?? connection.defaultContextWindow },
       defaultMaxTokens: configured?.maxTokens ?? connection.maxTokens,
-      ...reasoning === undefined ? {} : { reasoning },
+      ...(reasoning === undefined ? {} : { reasoning }),
     })
   }
 
-  async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+  async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const candidates = this.config.failover?.(options.provider, options.model)
     if (candidates === undefined) {
       const connection = this.config.account(options.provider)
@@ -392,22 +395,15 @@ export class CommandCodeGoAdapter extends LlmAdapter {
     throw new LlmError('no healthy Command Code account available', 'MISSING_CREDENTIAL')
   }
 
-  private async * streamAttempt(
+  private async *streamAttempt(
     options: GenerateOptions,
     connection: CommandCodeGoConnectionOptions,
     apiKey: string,
   ): AsyncIterable<StreamChunk> {
     const consumer = new AbortController()
-    const upstream = options.signal === undefined
-      ? consumer.signal
-      : AbortSignal.any([options.signal, consumer.signal])
+    const upstream = options.signal === undefined ? consumer.signal : AbortSignal.any([options.signal, consumer.signal])
     using watchdog = idleWatchdog(upstream, DEFAULT_STREAM_IDLE_TIMEOUT_MS, STREAM_IDLE_TIMEOUT_CODE)
-    const iterator = this.request(
-      options,
-      watchdog.signal,
-      connection,
-      apiKey,
-    )[Symbol.asyncIterator]()
+    const iterator = this.request(options, watchdog.signal, connection, apiKey)[Symbol.asyncIterator]()
     let exhausted = false
     try {
       while (true) {
@@ -420,21 +416,13 @@ export class CommandCodeGoAdapter extends LlmAdapter {
       }
     } catch (error: unknown) {
       if (timeoutOf(watchdog.signal, STREAM_IDLE_TIMEOUT_CODE) !== undefined) {
-        throw new LlmError(
-          `stream idle timeout after ${DEFAULT_STREAM_IDLE_TIMEOUT_MS}ms`,
-          'TIMEOUT',
-          { cause: error },
-        )
+        throw new LlmError(`stream idle timeout after ${DEFAULT_STREAM_IDLE_TIMEOUT_MS}ms`, 'TIMEOUT', { cause: error })
       }
       if (options.signal?.aborted) {
         throw new LlmError('request aborted by caller', 'ABORTED', { cause: error })
       }
       if (error instanceof LlmError) throw error
-      throw new LlmError(
-        errorChain(error),
-        'TRANSPORT',
-        { cause: error },
-      )
+      throw new LlmError(errorChain(error), 'TRANSPORT', { cause: error })
     } finally {
       consumer.abort('Command Code stream consumer stopped')
       if (!exhausted && iterator.return !== undefined) {
@@ -447,7 +435,7 @@ export class CommandCodeGoAdapter extends LlmAdapter {
     }
   }
 
-  private async * request(
+  private async *request(
     options: GenerateOptions,
     signal: AbortSignal,
     connection: CommandCodeGoConnectionOptions,
@@ -458,7 +446,7 @@ export class CommandCodeGoAdapter extends LlmAdapter {
     const body = buildRequest({ ...options, messages }, images)
     const payload = JSON.stringify(body)
     const headers: Record<string, string> = {
-      'authorization': `Bearer ${apiKey}`,
+      authorization: `Bearer ${apiKey}`,
       'content-type': 'application/json',
       'x-command-code-version': CC_VERSION,
       'x-cli-environment': 'production',
@@ -481,11 +469,7 @@ export class CommandCodeGoAdapter extends LlmAdapter {
       if (signal.aborted) throw error
       // errorChain unwraps undici's `TypeError: fetch failed` down to the real
       // socket/DNS/TLS failure, which the message alone would otherwise hide.
-      throw new LlmError(
-        errorChain(error),
-        'TRANSPORT',
-        { cause: error },
-      )
+      throw new LlmError(errorChain(error), 'TRANSPORT', { cause: error })
     }
 
     if (!response.ok) {
@@ -503,17 +487,13 @@ export class CommandCodeGoAdapter extends LlmAdapter {
       throw new LlmError('returned no response body', 'EMPTY_RESPONSE')
     }
 
-    const state = chunkState(new Map((options.tools ?? []).map(tool => [tool.name, tool.parameters])))
+    const state = chunkState(new Map((options.tools ?? []).map((tool) => [tool.name, tool.parameters])))
     for await (const event of parseEventStream(response.body)) {
       // A mid-stream failure arrives as an event, not an HTTP status; its
       // message is the only account of what went wrong.
       if (event.type === 'error') {
         const { detail, status } = streamErrorDetail(event)
-        const error = llmFailure(
-          `${detail} [model=${options.model}]`,
-          upstreamErrorCode(status ?? 500, detail),
-          status,
-        )
+        const error = llmFailure(`${detail} [model=${options.model}]`, upstreamErrorCode(status ?? 500, detail), status)
         ;(error as LlmError & { providerResponseBody?: string }).providerResponseBody = JSON.stringify(event)
         throw error
       }

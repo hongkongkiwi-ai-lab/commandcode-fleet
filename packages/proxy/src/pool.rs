@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
@@ -81,11 +81,8 @@ pub struct Pool {
     state: Mutex<PoolState>,
 }
 
-fn ensure_integration<'a>(state: &'a mut PoolState) -> &'a mut IntegrationState {
-    state
-        .integrations
-        .entry(INTEGRATION.to_string())
-        .or_default()
+fn ensure_integration(state: &mut PoolState) -> &mut IntegrationState {
+    state.integrations.entry(INTEGRATION.to_string()).or_default()
 }
 
 fn account_health(
@@ -97,7 +94,11 @@ fn account_health(
     let integration = ensure_integration(state);
     let account = integration.accounts.entry(account_id.to_string()).or_default();
     if account.disabled {
-        return (false, account.disabled_reason.clone().or(Some("disabled".to_string())), None);
+        return (
+            false,
+            account.disabled_reason.clone().or(Some("disabled".to_string())),
+            None,
+        );
     }
     if let Some(until) = account.cooldown_until_ms {
         if until > now {
@@ -181,10 +182,7 @@ impl Pool {
             Some(ref id) if account_ids.iter().any(|account| account == id) => id.clone(),
             _ => account_ids[0].clone(),
         };
-        let start_index = account_ids
-            .iter()
-            .position(|account| account == &sticky)
-            .unwrap_or(0);
+        let start_index = account_ids.iter().position(|account| account == &sticky).unwrap_or(0);
         let ordered: Vec<String> = account_ids[start_index..]
             .iter()
             .chain(account_ids[..start_index].iter())
@@ -195,10 +193,7 @@ impl Pool {
             .filter(|id| account_health(&mut state, id, model, now).0)
             .cloned()
             .collect();
-        let chosen = healthy
-            .first()
-            .cloned()
-            .or_else(|| ordered.first().cloned());
+        let chosen = healthy.first().cloned().or_else(|| ordered.first().cloned());
         if let Some(chosen) = chosen {
             let integration = ensure_integration(&mut state);
             if integration.current.as_deref() != Some(chosen.as_str()) {
@@ -213,12 +208,7 @@ impl Pool {
         }
     }
 
-    pub fn record_failure(
-        &self,
-        account_id: &str,
-        _model: &str,
-        info: &FailureInfo,
-    ) -> Option<Classification> {
+    pub fn record_failure(&self, account_id: &str, _model: &str, info: &FailureInfo) -> Option<Classification> {
         let now = now_ms();
         let classification = classify_failure(info, now)?;
         let mut state = self.state.lock().unwrap_or_else(|poison| poison.into_inner());

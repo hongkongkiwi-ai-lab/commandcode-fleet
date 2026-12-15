@@ -84,11 +84,7 @@ function errorFacts(error) {
     const record = isRecord(error) ? error : {};
     const failure = isRecord(record.failure) ? record.failure : {};
     const code = typeof record.code === 'string' ? record.code : typeof failure.code === 'string' ? failure.code : '';
-    const status = typeof failure.status === 'number'
-        ? failure.status
-        : typeof record.status === 'number'
-            ? record.status
-            : undefined;
+    const status = typeof failure.status === 'number' ? failure.status : typeof record.status === 'number' ? record.status : undefined;
     const message = typeof record.message === 'string' ? record.message : String(error ?? '');
     const bodyValue = record.providerResponseBody;
     const responseBody = typeof bodyValue === 'string'
@@ -107,7 +103,13 @@ function errorFacts(error) {
     const retryAfterMs = typeof retryAfterValue === 'number' && Number.isFinite(retryAfterValue) && retryAfterValue >= 0
         ? retryAfterValue
         : undefined;
-    return { code, ...(status === undefined ? {} : { status }), message, responseBody, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) };
+    return {
+        code,
+        ...(status === undefined ? {} : { status }),
+        message,
+        responseBody,
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    };
 }
 function walkFind(value, key, depth) {
     if (!isRecord(value) || depth > 6)
@@ -251,7 +253,9 @@ export function classifyFailoverError(error, now = Date.now()) {
     }
     if (code === 'RATE_LIMIT' || status === 429) {
         const resetAt = parseResetAt(text, rateLimit, now);
-        const retryAfter = facts.retryAfterMs === undefined ? undefined : Math.min(MAX_COOLDOWN, Math.max(1000, Math.round(facts.retryAfterMs)));
+        const retryAfter = facts.retryAfterMs === undefined
+            ? undefined
+            : Math.min(MAX_COOLDOWN, Math.max(1000, Math.round(facts.retryAfterMs)));
         return { kind: 'cooldown', reason: 'rate-limit', until: resetAt ?? now + (retryAfter ?? 60_000), message };
     }
     if (code === 'SERVER' || (status !== undefined && status >= 500)) {
@@ -321,18 +325,15 @@ export class FailoverPool {
     }
     /** Healthy accounts in sticky-drain order (current first, then wrap). */
     order(provider, modelID, accounts) {
-        if (accounts.length === 0)
+        const first = accounts[0];
+        if (first === undefined)
             return accounts;
         const integration = this.ensureIntegration(provider);
-        const byID = new Map(accounts.map(account => [account.id, account]));
-        const sticky = integration.current !== undefined && byID.has(integration.current)
-            ? integration.current
-            : accounts[0].id;
-        const startIndex = accounts.findIndex(account => account.id === sticky);
-        const ordered = startIndex >= 0
-            ? [...accounts.slice(startIndex), ...accounts.slice(0, startIndex)]
-            : [...accounts];
-        const healthy = ordered.filter(account => this.health(provider, account.id, modelID).healthy);
+        const byID = new Map(accounts.map((account) => [account.id, account]));
+        const sticky = integration.current !== undefined && byID.has(integration.current) ? integration.current : first.id;
+        const startIndex = accounts.findIndex((account) => account.id === sticky);
+        const ordered = startIndex >= 0 ? [...accounts.slice(startIndex), ...accounts.slice(0, startIndex)] : [...accounts];
+        const healthy = ordered.filter((account) => this.health(provider, account.id, modelID).healthy);
         const chosen = healthy[0] ?? ordered[0];
         if (chosen !== undefined && integration.current !== chosen.id) {
             integration.current = chosen.id;
@@ -341,7 +342,7 @@ export class FailoverPool {
         return healthy.length > 0 ? healthy : ordered;
     }
     /** Record a classified failure; returns undefined when the error is not account-failover. */
-    recordFailure(provider, modelID, accountID, error) {
+    recordFailure(provider, _modelID, accountID, error) {
         const classification = classifyFailoverError(error);
         if (classification === undefined)
             return undefined;

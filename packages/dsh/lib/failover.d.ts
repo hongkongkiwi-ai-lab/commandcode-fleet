@@ -46,6 +46,6 @@ export declare class FailoverPool {
     /** Healthy accounts in sticky-drain order (current first, then wrap). */
     order(provider: string, modelID: string, accounts: readonly FailoverAccount[]): readonly FailoverAccount[];
     /** Record a classified failure; returns undefined when the error is not account-failover. */
-    recordFailure(provider: string, modelID: string, accountID: string, error: unknown): FailoverClassification | undefined;
+    recordFailure(provider: string, _modelID: string, accountID: string, error: unknown): FailoverClassification | undefined;
     recordSuccess(provider: string, accountID: string): void;
 }

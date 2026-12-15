@@ -22,17 +22,17 @@
  * @module dsh-commandcode-go-provider
  */
 import type { Context } from '@deepseek-ai/cordis';
-import z from '@deepseek-ai/schemastery';
 import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm';
+import z from '@deepseek-ai/schemastery';
 import type { CommandCodeGoConnectionOptions, CommandCodeGoModel } from './adapter.js';
-export { CommandCodeGoAdapter, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS, DEFAULT_STREAM_IDLE_TIMEOUT_MS, } from './adapter.js';
 export type { CommandCodeGoAdapterOptions, CommandCodeGoConnectionOptions, CommandCodeGoModel } from './adapter.js';
-export { fetchGoModels } from './models.js';
-export type { GoModel } from './models.js';
-export { chunkState } from './protocol.js';
-export type { ChunkState } from './protocol.js';
-export { classifyFailoverError, FailoverPool } from './failover.js';
+export { CommandCodeGoAdapter, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS, } from './adapter.js';
 export type { FailoverAccount, FailoverClassification } from './failover.js';
+export { classifyFailoverError, FailoverPool } from './failover.js';
+export type { GoModel } from './models.js';
+export { fetchGoModels } from './models.js';
+export type { ChunkState } from './protocol.js';
+export { chunkState } from './protocol.js';
 export declare const name = "commandcode-go-provider";
 export declare const inject: string[];
 /**

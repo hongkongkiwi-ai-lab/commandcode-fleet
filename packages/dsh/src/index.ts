@@ -23,33 +23,43 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import z from '@deepseek-ai/schemastery'
-import { errorChain, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm'
-import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 // Augments Context with `fiber.entry` and the `loader/volatile-update` event.
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import { CommandCodeGoAdapter, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS, DEFAULT_STREAM_IDLE_TIMEOUT_MS } from './adapter.js'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
+import {
+  errorChain,
+  LlmError,
+  RetryPolicySchema,
+  resolveImageAttachmentAccess,
+  resolveRetryPolicy,
+} from '@deepseek-ai/dsh-llm'
+import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
+import z from '@deepseek-ai/schemastery'
 import type { CommandCodeGoConnectionOptions, CommandCodeGoModel } from './adapter.js'
-import { fetchGoModels } from './models.js'
+import {
+  CommandCodeGoAdapter,
+  DEFAULT_CONTEXT_WINDOW,
+  DEFAULT_MAX_REQUEST_IMAGE_BYTES,
+  DEFAULT_MAX_TOKENS,
+} from './adapter.js'
 import { FailoverPool } from './failover.js'
+import { fetchGoModels } from './models.js'
 
+export type { CommandCodeGoAdapterOptions, CommandCodeGoConnectionOptions, CommandCodeGoModel } from './adapter.js'
 export {
   CommandCodeGoAdapter,
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_MAX_REQUEST_IMAGE_BYTES,
   DEFAULT_MAX_TOKENS,
-  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
 } from './adapter.js'
-export type { CommandCodeGoAdapterOptions, CommandCodeGoConnectionOptions, CommandCodeGoModel } from './adapter.js'
-export { fetchGoModels } from './models.js'
-export type { GoModel } from './models.js'
-export { chunkState } from './protocol.js'
-export type { ChunkState } from './protocol.js'
-export { classifyFailoverError, FailoverPool } from './failover.js'
 export type { FailoverAccount, FailoverClassification } from './failover.js'
+export { classifyFailoverError, FailoverPool } from './failover.js'
+export type { GoModel } from './models.js'
+export { fetchGoModels } from './models.js'
+export type { ChunkState } from './protocol.js'
+export { chunkState } from './protocol.js'
 
 export const name = 'commandcode-go-provider'
 export const inject = ['llm']
@@ -144,7 +154,13 @@ export const Config = z.object({
   baseURL: z.string().default(DEFAULT_BASE_URL).volatile(),
   maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_TOKENS).volatile(),
   defaultContextWindow: z.number().step(1).min(1).default(DEFAULT_CONTEXT_WINDOW).volatile(),
-  maxRequestImageBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES).volatile(),
+  maxRequestImageBytes: z
+    .number()
+    .step(1)
+    .min(1)
+    .max(Number.MAX_SAFE_INTEGER)
+    .default(DEFAULT_MAX_REQUEST_IMAGE_BYTES)
+    .volatile(),
   retryPolicy: RetryPolicySchema.volatile(),
   http1: z.boolean().default(false).volatile(),
   failover: z.boolean().default(true).volatile(),
@@ -186,8 +202,8 @@ export type ResolvedAccounts = Map<string, CommandCodeGoConnectionOptions>
 function assertUsableApiKey(raw: string, ref: string): string {
   const key = raw.trim()
   if (
-    key.length === 0
-    || Array.from(key).some(ch => {
+    key.length === 0 ||
+    Array.from(key).some((ch) => {
       const code = ch.charCodeAt(0)
       return code < 0x20 || code >= 0x7f
     })
@@ -214,22 +230,30 @@ function multiAccount(config: Config): boolean {
  */
 export function resolveAccounts(config: Config, scanned: readonly CommandCodeGoModel[]): ResolvedAccounts {
   const declared = Object.entries(config.accounts ?? {})
-  const routes: readonly (readonly [string, AccountProfile | undefined])[] = declared.length === 0
-    ? [[DEFAULT_PROVIDER, undefined]]
-    : declared
-  return new Map(routes.map(([key, profile]) => [key, {
-    // The synthetic single account keeps the product label; a declared
-    // account falls back to its own key, like the official pi-ai adapter.
-    displayName: profile?.displayName ?? (profile === undefined ? DEFAULT_DISPLAY_NAME : key),
-    apiKeyEnv: credentialRef(profile?.apiKeyEnv ?? config.apiKeyEnv ?? DEFAULT_API_KEY_ENV),
-    baseURL: profile?.baseURL ?? config.baseURL ?? DEFAULT_BASE_URL,
-    maxTokens: profile?.maxTokens ?? config.maxTokens ?? DEFAULT_MAX_TOKENS,
-    defaultContextWindow: profile?.defaultContextWindow ?? config.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    maxRequestImageBytes: profile?.maxRequestImageBytes ?? config.maxRequestImageBytes ?? DEFAULT_MAX_REQUEST_IMAGE_BYTES,
-    models: scanned,
-    retryPolicy: resolveRetryPolicy(profile?.retryPolicy ?? config.retryPolicy, 'commandcode-go-provider: retryPolicy'),
-    http1: config.http1 ?? false,
-  }]))
+  const routes: readonly (readonly [string, AccountProfile | undefined])[] =
+    declared.length === 0 ? [[DEFAULT_PROVIDER, undefined]] : declared
+  return new Map(
+    routes.map(([key, profile]) => [
+      key,
+      {
+        // The synthetic single account keeps the product label; a declared
+        // account falls back to its own key, like the official pi-ai adapter.
+        displayName: profile?.displayName ?? (profile === undefined ? DEFAULT_DISPLAY_NAME : key),
+        apiKeyEnv: credentialRef(profile?.apiKeyEnv ?? config.apiKeyEnv ?? DEFAULT_API_KEY_ENV),
+        baseURL: profile?.baseURL ?? config.baseURL ?? DEFAULT_BASE_URL,
+        maxTokens: profile?.maxTokens ?? config.maxTokens ?? DEFAULT_MAX_TOKENS,
+        defaultContextWindow: profile?.defaultContextWindow ?? config.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+        maxRequestImageBytes:
+          profile?.maxRequestImageBytes ?? config.maxRequestImageBytes ?? DEFAULT_MAX_REQUEST_IMAGE_BYTES,
+        models: scanned,
+        retryPolicy: resolveRetryPolicy(
+          profile?.retryPolicy ?? config.retryPolicy,
+          'commandcode-go-provider: retryPolicy',
+        ),
+        http1: config.http1 ?? false,
+      },
+    ]),
+  )
 }
 
 /** Whether the plugin registers one pooled failover route (default) or one route per account. */
@@ -282,8 +306,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     const raw = liveConfig(config)
     // The resolved snapshot must stay identical across operations that observe
     // no change, so it is memoized on the committed configuration plus the scan.
-    if (memoized !== undefined && lastScanned === scanned && lastRaw !== undefined
-      && deepEqualJson(raw, lastRaw)) {
+    if (memoized !== undefined && lastScanned === scanned && lastRaw !== undefined && deepEqualJson(raw, lastRaw)) {
       return memoized
     }
     const next = resolveAccounts(raw, scanned)
@@ -306,8 +329,8 @@ export function apply(ctx: Context, config: LiveConfig): void {
       }
     }
     throw new LlmError(
-      `commandcode-go-provider: no API key for "${label}"; store ${ref} through the credentials`
-      + ` service (the web Models page writes it), or export ${ref} in the launching environment`,
+      `commandcode-go-provider: no API key for "${label}"; store ${ref} through the credentials` +
+        ` service (the web Models page writes it), or export ${ref} in the launching environment`,
       'MISSING_CREDENTIAL',
     )
   }
@@ -364,11 +387,8 @@ export function apply(ctx: Context, config: LiveConfig): void {
     },
     // Bridges the stored image object into the current tool execution world, so
     // an offloaded occurrence still names a path the model can read.
-    resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(
-      attachments,
-      hostPath => ctx.get('fs')?.processPathFromHostPath(hostPath),
-      ref,
-    ),
+    resolveImageAccess: (attachments, ref) =>
+      resolveImageAttachmentAccess(attachments, (hostPath) => ctx.get('fs')?.processPathFromHostPath(hostPath), ref),
   })
 
   /**
@@ -383,12 +403,14 @@ export function apply(ctx: Context, config: LiveConfig): void {
     if (failoverMode(raw)) {
       const provider = pooledProviderID(raw)
       const connection = resolvePoolConnection(raw, scanned)
-      return [{
-        provider,
-        displayName: connection.displayName,
-        settingsNs,
-        settingsPath: [],
-      }]
+      return [
+        {
+          provider,
+          displayName: connection.displayName,
+          settingsNs,
+          settingsPath: [],
+        },
+      ]
     }
     const declared = multiAccount(raw)
     return [...accounts().entries()]
@@ -448,12 +470,18 @@ export function apply(ctx: Context, config: LiveConfig): void {
     try {
       ensureRegistrationFacts()
     } catch (error: unknown) {
-      ctx.logger.error('[commandcode-go-provider] keeping the previously registered routes after a refused update: %s', errorChain(error))
+      ctx.logger.error(
+        '[commandcode-go-provider] keeping the previously registered routes after a refused update: %s',
+        errorChain(error),
+      )
     }
     try {
       ensureDirectory()
     } catch (error: unknown) {
-      ctx.logger.error('[commandcode-go-provider] keeping the previous configurable-provider directory after a refused update: %s', errorChain(error))
+      ctx.logger.error(
+        '[commandcode-go-provider] keeping the previous configurable-provider directory after a refused update: %s',
+        errorChain(error),
+      )
     }
   })
 
@@ -469,7 +497,11 @@ export function apply(ctx: Context, config: LiveConfig): void {
     }
     if (deepEqualJson(next, scanned)) return
     scanned = next
-    ctx.logger.info('[commandcode-go-provider] synced %d Go model(s): %s', next.length, next.map(m => m.id).join(', '))
+    ctx.logger.info(
+      '[commandcode-go-provider] synced %d Go model(s): %s',
+      next.length,
+      next.map((m) => m.id).join(', '),
+    )
   }
 
   void sync().catch((error: unknown) => {

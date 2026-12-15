@@ -65,11 +65,11 @@ var __disposeResources = (this && this.__disposeResources) || (function (Suppres
     var e = new Error(message);
     return e.name = "SuppressedError", e.error = error, e.suppressed = suppressed, e;
 });
-import { attributionHeaders, CONTEXT_WINDOW_EXCEEDED_CODE, errorChain, IMAGE_OFFLOAD_REQUIRED_CODE, isContextWindowExceededError, isQuotaExceededError, LlmAdapter, LlmError, offloadedImageText, projectOffloadedImages, QUOTA_EXCEEDED_CODE, ReasoningEffortId, requiredImageOffload, } from '@deepseek-ai/dsh-llm';
 import { requestImageDimensions } from '@deepseek-ai/dsh-attachment';
+import { attributionHeaders, CONTEXT_WINDOW_EXCEEDED_CODE, errorChain, IMAGE_OFFLOAD_REQUIRED_CODE, isContextWindowExceededError, isQuotaExceededError, LlmAdapter, LlmError, offloadedImageText, projectOffloadedImages, QUOTA_EXCEEDED_CODE, ReasoningEffortId, requiredImageOffload, } from '@deepseek-ai/dsh-llm';
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout';
-import { buildRequest, CC_VERSION, chunkState, collectRequestImages, DEFAULT_MAX_TOKENS, eventToChunks, GATEWAY_EFFORTS, gatewayErrorDetail, parseEventStream, streamErrorDetail, } from './protocol.js';
 import { llmFailure } from './llm-error.js';
+import { buildRequest, CC_VERSION, chunkState, collectRequestImages, DEFAULT_MAX_TOKENS, eventToChunks, GATEWAY_EFFORTS, gatewayErrorDetail, parseEventStream, streamErrorDetail, } from './protocol.js';
 /** Default maximum idle interval while an adapter stream read is outstanding. */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000;
 /** Default combined request/response context capacity. */
@@ -96,9 +96,7 @@ const STREAM_IDLE_TIMEOUT_CODE = 'LLM_STREAM_IDLE_TIMEOUT';
  */
 let http1Dispatcher;
 function gatewayDispatcher() {
-    http1Dispatcher ??= import('undici')
-        .then(({ Agent }) => new Agent({ allowH2: false }))
-        .catch(() => undefined);
+    http1Dispatcher ??= import('undici').then(({ Agent }) => new Agent({ allowH2: false })).catch(() => undefined);
     return http1Dispatcher;
 }
 /**
@@ -136,7 +134,7 @@ function base64Length(bytes) {
 }
 /** Exact base64 length of one attachment's resolved request version. */
 function requestImageVersions(versions) {
-    const lengths = new Map(versions.map(version => [version.attachment.attachmentId, version.bytes]));
+    const lengths = new Map(versions.map((version) => [version.attachment.attachmentId, version.bytes]));
     return (block) => {
         const bytes = lengths.get(block.attachment.attachmentId);
         if (bytes === undefined) {
@@ -154,7 +152,7 @@ function modelInfo(provider, model) {
         // nothing rather than guessing the endpoint (the two wrong answers do not
         // cost the same: over-claiming leaves a durable message no request can
         // replay, under-claiming refuses the image while it is still cheap).
-        ...model.imageInput === undefined ? {} : { inputModalities: model.imageInput ? ['text', 'image'] : ['text'] },
+        ...(model.imageInput === undefined ? {} : { inputModalities: model.imageInput ? ['text', 'image'] : ['text'] }),
     };
 }
 /**
@@ -168,14 +166,11 @@ function modelInfo(provider, model) {
  * pinned either: absence preserves the gateway's own.
  */
 function reasoningFor(model) {
-    const levels = (model?.efforts ?? []).filter(effort => effort in GATEWAY_EFFORTS);
+    const levels = (model?.efforts ?? []).filter((effort) => effort in GATEWAY_EFFORTS);
     if (levels.length === 0)
         return undefined;
     return {
-        efforts: [
-            { id: ReasoningEffortId('off'), name: 'Off' },
-            ...levels.map(effortInfo),
-        ],
+        efforts: [{ id: ReasoningEffortId('off'), name: 'Off' }, ...levels.map(effortInfo)],
     };
 }
 /**
@@ -206,16 +201,16 @@ export class CommandCodeGoAdapter extends LlmAdapter {
         if (attachments === undefined) {
             throw new LlmError('image input requires the durable attachment service', 'UNSUPPORTED_CONTENT');
         }
-        const versions = await Promise.all(refs.map(ref => attachments.readImageRequest(ref, requestImageTarget(ref), signal)));
+        const versions = await Promise.all(refs.map((ref) => attachments.readImageRequest(ref, requestImageTarget(ref), signal)));
         const offloadImages = requiredImageOffload(messages, {
             representation: 'base64',
             maxBytes: maxRequestImageBytes,
         }, requestImageVersions(versions));
         if (offloadImages > 0) {
-            throw new LlmError(`commandcode-go request images exceed the ${maxRequestImageBytes}-byte base64 budget;`
-                + ` ${offloadImages} more oldest occurrence(s) must be offloaded.`, IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages });
+            throw new LlmError(`commandcode-go request images exceed the ${maxRequestImageBytes}-byte base64 budget;` +
+                ` ${offloadImages} more oldest occurrence(s) must be offloaded.`, IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages });
         }
-        return new Map(versions.map(version => [version.attachment.attachmentId, version]));
+        return new Map(versions.map((version) => [version.attachment.attachmentId, version]));
     }
     /**
      * The one projection every request shares: an offloaded occurrence reaches
@@ -237,20 +232,18 @@ export class CommandCodeGoAdapter extends LlmAdapter {
         return this.config.account(provider).retryPolicy;
     }
     listModels(provider) {
-        return Promise.resolve(this.config.account(provider).models.map(model => modelInfo(provider, model)));
+        return Promise.resolve(this.config.account(provider).models.map((model) => modelInfo(provider, model)));
     }
     resolveModel(provider, model, _signal) {
         const connection = this.config.account(provider);
-        const configured = connection.models.find(entry => entry.id === model);
-        const info = configured === undefined
-            ? modelInfo(provider, { id: model, name: model })
-            : modelInfo(provider, configured);
+        const configured = connection.models.find((entry) => entry.id === model);
+        const info = configured === undefined ? modelInfo(provider, { id: model, name: model }) : modelInfo(provider, configured);
         const reasoning = reasoningFor(configured);
         return Promise.resolve({
             ...info,
             context: { contextWindow: configured?.contextWindow ?? connection.defaultContextWindow },
             defaultMaxTokens: configured?.maxTokens ?? connection.maxTokens,
-            ...reasoning === undefined ? {} : { reasoning },
+            ...(reasoning === undefined ? {} : { reasoning }),
         });
     }
     async *stream(options) {
@@ -306,9 +299,7 @@ export class CommandCodeGoAdapter extends LlmAdapter {
         const env_1 = { stack: [], error: void 0, hasError: false };
         try {
             const consumer = new AbortController();
-            const upstream = options.signal === undefined
-                ? consumer.signal
-                : AbortSignal.any([options.signal, consumer.signal]);
+            const upstream = options.signal === undefined ? consumer.signal : AbortSignal.any([options.signal, consumer.signal]);
             const watchdog = __addDisposableResource(env_1, idleWatchdog(upstream, DEFAULT_STREAM_IDLE_TIMEOUT_MS, STREAM_IDLE_TIMEOUT_CODE), false);
             const iterator = this.request(options, watchdog.signal, connection, apiKey)[Symbol.asyncIterator]();
             let exhausted = false;
@@ -359,7 +350,7 @@ export class CommandCodeGoAdapter extends LlmAdapter {
         const body = buildRequest({ ...options, messages }, images);
         const payload = JSON.stringify(body);
         const headers = {
-            'authorization': `Bearer ${apiKey}`,
+            authorization: `Bearer ${apiKey}`,
             'content-type': 'application/json',
             'x-command-code-version': CC_VERSION,
             'x-cli-environment': 'production',
@@ -396,7 +387,7 @@ export class CommandCodeGoAdapter extends LlmAdapter {
         if (!response.body) {
             throw new LlmError('returned no response body', 'EMPTY_RESPONSE');
         }
-        const state = chunkState(new Map((options.tools ?? []).map(tool => [tool.name, tool.parameters])));
+        const state = chunkState(new Map((options.tools ?? []).map((tool) => [tool.name, tool.parameters])));
         for await (const event of parseEventStream(response.body)) {
             // A mid-stream failure arrives as an event, not an HTTP status; its
             // message is the only account of what went wrong.

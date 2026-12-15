@@ -16,8 +16,8 @@
  *
  * @module dsh-commandcode-go-provider/protocol
  */
-import type { GenerateOptions, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm';
 import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment';
+import type { GenerateOptions, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm';
 /**
  * Gateway version pinned to a known-good Command Code CLI release.
  *

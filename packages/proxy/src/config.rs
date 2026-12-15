@@ -137,15 +137,12 @@ impl Config {
     /// Load configuration from `config_path` (when present), falling back to
     /// `COMMANDCODE_API_KEYS` / `COMMANDCODE_API_KEY` environment variables.
     pub fn load(config_path: Option<&Path>) -> Result<Config, String> {
-        let path = config_path
-            .map(Path::to_path_buf)
-            .unwrap_or_else(default_config_path);
+        let path = config_path.map(Path::to_path_buf).unwrap_or_else(default_config_path);
 
         let file: FileConfig = if path.exists() {
-            let raw = fs::read_to_string(&path)
-                .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
-            serde_json::from_str(&raw)
-                .map_err(|error| format!("invalid JSON in {}: {error}", path.display()))?
+            let raw =
+                fs::read_to_string(&path).map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+            serde_json::from_str(&raw).map_err(|error| format!("invalid JSON in {}: {error}", path.display()))?
         } else {
             FileConfig {
                 accounts: env_accounts(),

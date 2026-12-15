@@ -21,18 +21,18 @@
  *
  * @module dsh-commandcode-go-provider
  */
-import z from '@deepseek-ai/schemastery';
-import { errorChain, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment';
+import { errorChain, LlmError, RetryPolicySchema, resolveImageAttachmentAccess, resolveRetryPolicy, } from '@deepseek-ai/dsh-llm';
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values';
-import { CommandCodeGoAdapter, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS } from './adapter.js';
-import { fetchGoModels } from './models.js';
+import z from '@deepseek-ai/schemastery';
+import { CommandCodeGoAdapter, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS, } from './adapter.js';
 import { FailoverPool } from './failover.js';
-export { CommandCodeGoAdapter, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS, DEFAULT_STREAM_IDLE_TIMEOUT_MS, } from './adapter.js';
+import { fetchGoModels } from './models.js';
+export { CommandCodeGoAdapter, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS, } from './adapter.js';
+export { classifyFailoverError, FailoverPool } from './failover.js';
 export { fetchGoModels } from './models.js';
 export { chunkState } from './protocol.js';
-export { classifyFailoverError, FailoverPool } from './failover.js';
 export const name = 'commandcode-go-provider';
 export const inject = ['llm'];
 const DEFAULT_PROVIDER = 'commandcode';
@@ -57,7 +57,13 @@ export const Config = z.object({
     baseURL: z.string().default(DEFAULT_BASE_URL).volatile(),
     maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_TOKENS).volatile(),
     defaultContextWindow: z.number().step(1).min(1).default(DEFAULT_CONTEXT_WINDOW).volatile(),
-    maxRequestImageBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES).volatile(),
+    maxRequestImageBytes: z
+        .number()
+        .step(1)
+        .min(1)
+        .max(Number.MAX_SAFE_INTEGER)
+        .default(DEFAULT_MAX_REQUEST_IMAGE_BYTES)
+        .volatile(),
     retryPolicy: RetryPolicySchema.volatile(),
     http1: z.boolean().default(false).volatile(),
     failover: z.boolean().default(true).volatile(),
@@ -86,8 +92,8 @@ function liveConfig(config) {
 }
 function assertUsableApiKey(raw, ref) {
     const key = raw.trim();
-    if (key.length === 0
-        || Array.from(key).some(ch => {
+    if (key.length === 0 ||
+        Array.from(key).some((ch) => {
             const code = ch.charCodeAt(0);
             return code < 0x20 || code >= 0x7f;
         })) {
@@ -108,10 +114,10 @@ function multiAccount(config) {
  */
 export function resolveAccounts(config, scanned) {
     const declared = Object.entries(config.accounts ?? {});
-    const routes = declared.length === 0
-        ? [[DEFAULT_PROVIDER, undefined]]
-        : declared;
-    return new Map(routes.map(([key, profile]) => [key, {
+    const routes = declared.length === 0 ? [[DEFAULT_PROVIDER, undefined]] : declared;
+    return new Map(routes.map(([key, profile]) => [
+        key,
+        {
             // The synthetic single account keeps the product label; a declared
             // account falls back to its own key, like the official pi-ai adapter.
             displayName: profile?.displayName ?? (profile === undefined ? DEFAULT_DISPLAY_NAME : key),
@@ -123,7 +129,8 @@ export function resolveAccounts(config, scanned) {
             models: scanned,
             retryPolicy: resolveRetryPolicy(profile?.retryPolicy ?? config.retryPolicy, 'commandcode-go-provider: retryPolicy'),
             http1: config.http1 ?? false,
-        }]));
+        },
+    ]));
 }
 /** Whether the plugin registers one pooled failover route (default) or one route per account. */
 function failoverMode(config) {
@@ -168,8 +175,7 @@ export function apply(ctx, config) {
         const raw = liveConfig(config);
         // The resolved snapshot must stay identical across operations that observe
         // no change, so it is memoized on the committed configuration plus the scan.
-        if (memoized !== undefined && lastScanned === scanned && lastRaw !== undefined
-            && deepEqualJson(raw, lastRaw)) {
+        if (memoized !== undefined && lastScanned === scanned && lastRaw !== undefined && deepEqualJson(raw, lastRaw)) {
             return memoized;
         }
         const next = resolveAccounts(raw, scanned);
@@ -192,8 +198,8 @@ export function apply(ctx, config) {
                 return assertUsableApiKey(ambient.value, ref);
             }
         }
-        throw new LlmError(`commandcode-go-provider: no API key for "${label}"; store ${ref} through the credentials`
-            + ` service (the web Models page writes it), or export ${ref} in the launching environment`, 'MISSING_CREDENTIAL');
+        throw new LlmError(`commandcode-go-provider: no API key for "${label}"; store ${ref} through the credentials` +
+            ` service (the web Models page writes it), or export ${ref} in the launching environment`, 'MISSING_CREDENTIAL');
     };
     const resolveApiKey = async (provider) => {
         const account = accounts().get(provider);
@@ -245,7 +251,7 @@ export function apply(ctx, config) {
         },
         // Bridges the stored image object into the current tool execution world, so
         // an offloaded occurrence still names a path the model can read.
-        resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(attachments, hostPath => ctx.get('fs')?.processPathFromHostPath(hostPath), ref),
+        resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(attachments, (hostPath) => ctx.get('fs')?.processPathFromHostPath(hostPath), ref),
     });
     /**
      * Directory entries: one configurable provider per account. Sorted by
@@ -259,12 +265,14 @@ export function apply(ctx, config) {
         if (failoverMode(raw)) {
             const provider = pooledProviderID(raw);
             const connection = resolvePoolConnection(raw, scanned);
-            return [{
+            return [
+                {
                     provider,
                     displayName: connection.displayName,
                     settingsNs,
                     settingsPath: [],
-                }];
+                },
+            ];
         }
         const declared = multiAccount(raw);
         return [...accounts().entries()]
@@ -348,7 +356,7 @@ export function apply(ctx, config) {
         if (deepEqualJson(next, scanned))
             return;
         scanned = next;
-        ctx.logger.info('[commandcode-go-provider] synced %d Go model(s): %s', next.length, next.map(m => m.id).join(', '));
+        ctx.logger.info('[commandcode-go-provider] synced %d Go model(s): %s', next.length, next.map((m) => m.id).join(', '));
     }
     void sync().catch((error) => {
         ctx.logger.warn('[commandcode-go-provider] initial scan failed: %s', errorChain(error));

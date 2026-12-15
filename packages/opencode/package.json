@@ -38,6 +38,7 @@
     "access": "public"
   },
   "scripts": {
-    "check": "node --check index.js"
+    "check": "node --check index.js",
+    "test": "node --test test/*.test.mjs"
   }
 }
