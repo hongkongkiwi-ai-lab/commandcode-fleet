@@ -51,7 +51,7 @@
       "patch": "./cordis.patch.yml"
     },
     "compatibility": {
-      "dsh": ">=0.2.0-rc.2 <0.3",
+      "dsh": ">=0.2.0-rc.2 <0.4.0",
       "dshReleases": {
         "0.2.0-rc.2": "compatible",
         "0.2.1-rc.2": "compatible"
@@ -65,12 +65,12 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.1 <5",
     "@deepseek-ai/cordis-plugin-loader": "~1.0.5",
-    "@deepseek-ai/dsh-attachment": ">=0.2.0-rc.2 <0.3",
-    "@deepseek-ai/dsh-credentials": ">=0.2.0-rc.2 <0.3",
-    "@deepseek-ai/dsh-launch-environment": ">=0.2.0-rc.2 <0.3",
-    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.3",
-    "@deepseek-ai/dsh-timeout": ">=0.2.0-rc.2 <0.3",
-    "@deepseek-ai/dsh-util-values": ">=0.2.0-rc.2 <0.3",
+    "@deepseek-ai/dsh-attachment": ">=0.2.0-rc.2 <0.4.0",
+    "@deepseek-ai/dsh-credentials": ">=0.2.0-rc.2 <0.4.0",
+    "@deepseek-ai/dsh-launch-environment": ">=0.2.0-rc.2 <0.4.0",
+    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.4.0",
+    "@deepseek-ai/dsh-timeout": ">=0.2.0-rc.2 <0.4.0",
+    "@deepseek-ai/dsh-util-values": ">=0.2.0-rc.2 <0.4.0",
     "@deepseek-ai/schemastery": "^3.18.3"
   },
   "devDependencies": {

@@ -22,7 +22,7 @@
  * @module dsh-commandcode-go-provider
  */
 import z from '@deepseek-ai/schemastery';
-import { assertUsableApiKey, errorChain, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm';
+import { errorChain, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment';
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values';
@@ -83,6 +83,17 @@ function liveConfig(config) {
         provider: config.provider.get(),
         displayName: config.displayName.get(),
     });
+}
+function assertUsableApiKey(raw, ref) {
+    const key = raw.trim();
+    if (key.length === 0
+        || Array.from(key).some(ch => {
+            const code = ch.charCodeAt(0);
+            return code < 0x20 || code >= 0x7f;
+        })) {
+        throw new LlmError(`commandcode-go-provider: the API key resolved from ${ref} is blank or contains characters no HTTP header can carry; set ${ref} to the raw key alone`, 'INVALID_CREDENTIAL');
+    }
+    return key;
 }
 /** Whether the config declares named accounts rather than the default single one. */
 function multiAccount(config) {
@@ -173,12 +184,12 @@ export function apply(ctx, config) {
         if (credentials !== undefined) {
             const hit = await credentials.resolve(ref);
             if (hit !== undefined)
-                return assertUsableApiKey(hit.value, 'commandcode-go-provider', ref);
+                return assertUsableApiKey(hit.value, ref);
         }
         else {
             const ambient = launchEnvironmentOf(ctx).get(ref);
             if (ambient !== undefined && ambient.value.length > 0) {
-                return assertUsableApiKey(ambient.value, 'commandcode-go-provider', ref);
+                return assertUsableApiKey(ambient.value, ref);
             }
         }
         throw new LlmError(`commandcode-go-provider: no API key for "${label}"; store ${ref} through the credentials`

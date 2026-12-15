@@ -2,7 +2,7 @@
 
 Multi-account Command Code Go provider for **DeepSeek Harness (DSH)** with **sticky automatic failover**.
 
-Bidirectional fork of [`jiesou/dsh-commandcode-go-provider`](https://github.com/jiesou/dsh-commandcode-go-provider) 0.1.16 (MIT), targeting DSH `>=0.2.0-rc.2 <0.3` (validated on 0.2.1-rc.2).
+Bidirectional fork of [`jiesou/dsh-commandcode-go-provider`](https://github.com/jiesou/dsh-commandcode-go-provider) 0.1.16 (MIT), targeting DSH `>=0.2.0-rc.2 <0.4.0` (validated on 0.2.1-rc.2; DSH 0.3 runtime shims included, not live-tested yet).
 
 See the [root README](../../README.md) for full behavior, configuration tables and troubleshooting.
 

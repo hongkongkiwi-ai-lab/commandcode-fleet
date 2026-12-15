@@ -8,6 +8,9 @@
     "build": "pnpm --filter dsh-multi-commandcode-provider build",
     "typecheck": "pnpm --filter dsh-multi-commandcode-provider typecheck",
     "test": "pnpm --filter dsh-multi-commandcode-provider test && pnpm --filter opencode-multi-commandcode-provider check",
-    "check": "pnpm build && pnpm test"
+    "check": "pnpm build && pnpm test",
+    "proxy:test": "cargo test --manifest-path packages/proxy/Cargo.toml",
+    "proxy:build": "cargo build --release --manifest-path packages/proxy/Cargo.toml",
+    "check:all": "pnpm check && pnpm proxy:test"
   }
 }

@@ -10,7 +10,8 @@ Command Code subscriptions have 5-hour and weekly windows and per-model plan gat
 | Package | Harness | Status | Location |
 |---|---|---|---|
 | `opencode-multi-commandcode-provider` | OpenCode 2.x | Tested on OpenCode **2.5.1** | [`packages/opencode`](./packages/opencode) |
-| `dsh-multi-commandcode-provider` | DeepSeek Harness 0.2.x | Validated on DSH **0.2.1-rc.2** | [`packages/dsh`](./packages/dsh) |
+| `dsh-multi-commandcode-provider` | DeepSeek Harness 0.2.x / 0.3.x | Validated on DSH **0.2.1-rc.2** | [`packages/dsh`](./packages/dsh) |
+| `multi-commandcode-proxy` (Rust) | Any OpenAI/Anthropic-compatible harness | Live-tested against Command Code Provider API | [`packages/proxy`](./packages/proxy) |
 
 ---
 
@@ -29,6 +30,7 @@ Command Code subscriptions have 5-hour and weekly windows and per-model plan gat
   - [Install](#dsh-install)
   - [Configuration](#dsh-configuration)
   - [Legacy per-account routes](#legacy-per-account-routes)
+- [Rust proxy (any harness)](#rust-proxy-any-harness)
 - [Configuration reference](#configuration-reference)
 - [Development](#development)
 - [Compatibility & validation](#compatibility--validation)
@@ -89,6 +91,7 @@ Both harnesses store durable state under one cache root, with **separate files p
 |---|---|
 | OpenCode | `~/.cache/multi-commandcode-provider/opencode/state.json` |
 | DSH | `~/.cache/multi-commandcode-provider/dsh/state.json` |
+| Rust proxy | `~/.cache/multi-commandcode-provider/proxy/state.json` |
 
 Override the cache root with `XDG_CACHE_HOME`, or override the full state directory with `MULTI_COMMANDCODE_STATE_DIR`.
 
@@ -149,6 +152,27 @@ The plugin picks the native active credential first, then drains on failure and 
 
 **3. Select a `commandcode` model** with `/models` and chat. The plugin strips the `[CMD] ` display prefix, so models appear as `Claude Fable 5`, `Muse Ember 1.1`, etc.
 
+**Multiple providers (default: `commandcode`, `deepseek`)** — the same sticky failover works for any provider whose OpenCode integration stores API-key credentials and uses Bearer auth. Configure the provider list with the plugin options or environment:
+
+```jsonc
+// ~/.config/opencode/opencode.json
+{
+  "plugins": [
+    {
+      "package": "opencode-multi-commandcode-provider",
+      "options": { "providers": ["commandcode", "deepseek", "zai-coding-plan"] }
+    }
+  ]
+}
+```
+
+```sh
+# when loaded as a local file plugin (no options object)
+MULTI_COMMANDCODE_PROVIDERS="commandcode,deepseek" opencode
+```
+
+The `commandcode_failover` tool accepts an optional `providerID` (defaults to `commandcode`).
+
 ### OpenCode usage
 
 Nothing needs to be configured. Inspect or manage accounts with the `commandcode_failover` tool (ask the agent: *"call commandcode_failover status"*):
@@ -157,6 +181,7 @@ Nothing needs to be configured. Inspect or manage accounts with the `commandcode
 |---|---|---|
 | `status` | — | Account health, current account, cooldowns/quota windows |
 | `use` | `credentialID` or `label` | Make an account current (sticky) |
+| `providerID` | optional on every action | Target a configured provider (default `commandcode`) |
 | `enable` | `credentialID` or `label` | Re-enable a disabled account and clear its block |
 | `disable` | `credentialID` or `label` | Remove an account from rotation |
 | `reset` | optional `credentialID` / `label` | Clear disabled/cooldown/quota state for one or all accounts |
@@ -186,13 +211,20 @@ Optional settings in `~/.config/opencode/opencode.json`:
 }
 ```
 
-The plugin itself has no required options.
+The plugin itself has no required options. Optional plugin options / env:
+
+| Setting | Default | Description |
+|---|---|---|
+| `options.providers` or `MULTI_COMMANDCODE_PROVIDERS` | `commandcode,deepseek` | Comma-separated OpenCode provider IDs to manage. Credentials must be stored for each provider; auth must be Bearer (`Authorization: Bearer …`). |
+| `MULTI_COMMANDCODE_STATE_DIR` | `~/.cache/multi-commandcode-provider/opencode` | Override the state directory. |
+
+`[CMD] ` name stripping applies to the `commandcode` provider only.
 
 ---
 
 ## DeepSeek Harness (DSH) plugin
 
-`packages/dsh` → npm package `dsh-multi-commandcode-provider`. Bidirectional fork of [`jiesou/dsh-commandcode-go-provider`](https://github.com/jiesou/dsh-commandcode-go-provider) **0.1.16** (MIT) targeting DSH `>=0.2.0-rc.2 <0.3`, extended with pooled multi-account failover.
+`packages/dsh` → npm package `dsh-multi-commandcode-provider`. Bidirectional fork of [`jiesou/dsh-commandcode-go-provider`](https://github.com/jiesou/dsh-commandcode-go-provider) **0.1.16** (MIT), targeting DSH `>=0.2.0-rc.2 <0.4.0`, extended with pooled multi-account failover. Runtime shims cover the DSH 0.3 differences (`LlmError.fromFailure`, image target field names, credential validation); 0.3 was not live-tested in this repo yet.
 
 What it keeps from upstream:
 
@@ -207,7 +239,7 @@ What it adds:
 
 ### DSH install
 
-**Requirements:** DSH `>=0.2.0-rc.2 <0.3` (validated on **0.2.1-rc.2**), Node `^22.19.0 || >=24.0.0`.
+**Requirements:** DSH `>=0.2.0-rc.2 <0.4.0` (validated on **0.2.1-rc.2**), Node `^22.19.0 || >=24.0.0`.
 
 ```sh
 dsh plugin --profile web add file:./multi-commandcode-provider/packages/dsh
@@ -264,6 +296,70 @@ Set `failover: false` to restore the upstream behaviour: each key in `accounts` 
 
 ---
 
+## Rust proxy (any harness)
+
+`packages/proxy` → `multi-commandcode-proxy`. A standalone Rust binary (axum + tokio + reqwest, no Node runtime) that exposes OpenAI- and Anthropic-compatible endpoints backed by multiple Command Code Provider API accounts with the same sticky failover and state semantics. Use it for harnesses without a per-request credential hook: **Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, Pi**, etc.
+
+### Build & run
+
+```sh
+cd packages/proxy
+cargo build --release
+./target/release/multi-commandcode-proxy --config ~/.config/multi-commandcode-provider/proxy.json
+```
+
+Config (`~/.config/multi-commandcode-provider/proxy.json`):
+
+```json
+{
+  "base_url": "https://api.commandcode.ai",
+  "host": "127.0.0.1",
+  "port": 8787,
+  "http1": false,
+  "accounts": [
+    { "id": "main", "label": "Command Code 1", "apiKeyEnv": "COMMANDCODE_API_KEY" },
+    { "id": "backup", "label": "Command Code 2", "apiKeyEnv": "COMMANDCODE_API_KEY_2" }
+  ]
+}
+```
+
+- `accounts[].apiKeyEnv` names an environment variable (never put raw keys in the file, though `apiKey` is accepted). Without a config file, `COMMANDCODE_API_KEYS="key1,key2"` (or `COMMANDCODE_API_KEY`) is used.
+- CLI flags: `--config <path>`, `--state <path>`, `--help`, `--version`.
+- Env: `MULTI_COMMANDCODE_PROXY_HOST`, `MULTI_COMMANDCODE_PROXY_PORT`, `MULTI_COMMANDCODE_STATE_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`.
+- State: `~/.cache/multi-commandcode-provider/proxy/state.json` (atomic `0600`, never contains keys).
+
+### Endpoints
+
+| Endpoint | Upstream | Notes |
+|---|---|---|
+| `POST /v1/chat/completions` | `/provider/v1/chat/completions` | OpenAI Chat Completions (streaming + non-streaming) |
+| `POST /v1/messages` | `/provider/v1/messages` | Anthropic Messages (streaming + non-streaming) |
+| `POST /v1/responses` | `/provider/v1/responses` | OpenAI Responses (pass-through) |
+| `GET /v1/models` | `/provider/v1/models` | Model catalog |
+| `GET /healthz` | — | Proxy + account health/current account (no secrets) |
+
+Client credentials are ignored; the proxy substitutes the selected Command Code account key as `Authorization: Bearer …` and forwards `content-type`, `anthropic-version`, `anthropic-beta`, `openai-beta` and `accept`. Failover happens before any response body is streamed; a non-2xx response is classified, recorded and retried on the next account.
+
+### Point a harness at it
+
+```sh
+# Claude Code (posts /v1/messages)
+ANTHROPIC_BASE_URL=http://127.0.0.1:8787 ANTHROPIC_API_KEY=dummy claude
+
+# Codex / OpenAI-compatible clients
+OPENAI_BASE_URL=http://127.0.0.1:8787/v1 OPENAI_API_KEY=dummy codex
+```
+
+Cursor / other custom OpenAI providers: base URL `http://127.0.0.1:8787/v1`, any non-empty API key.
+
+### Scope & limitations
+
+- **Provider API accounts only.** The proxy forwards to Command Code's Provider API (`/provider/v1/...`, which supports both OpenAI `/chat/completions`, `/responses` and Anthropic `/messages` for plans with API access). A Go-only plan gets `403 upgrade_required`, which is surfaced unchanged (not treated as a permission failure, so the account is **not** disabled). Use the OpenCode or DSH plugins, which speak `/alpha/generate`, for those plans.
+- The proxy binds `127.0.0.1:8787` with **no client auth** by default; don't expose it publicly.
+- Streaming is forwarded chunk-by-chunk without re-buffering; mid-stream upstream errors end the client stream (no replay after output).
+
+---
+
 ## Configuration reference
 
 ### DSH `config` fields
@@ -305,7 +401,16 @@ multi-commandcode-provider/
 │   ├── opencode/          # OpenCode v2 plugin (plain ESM JS, zero runtime deps)
 │   │   ├── index.js
 │   │   └── package.json
-│   └── dsh/               # DSH 0.2.x provider (TypeScript → lib/)
+│   ├── proxy/             # Rust proxy for any OpenAI/Anthropic-compatible harness
+│   │   ├── Cargo.toml
+│   │   ├── src/
+│   │   │   ├── config.rs
+│   │   │   ├── classify.rs
+│   │   │   ├── pool.rs
+│   │   │   ├── server.rs
+│   │   │   └── main.rs
+│   │   └── tests/proxy.rs
+│   └── dsh/               # DSH 0.2.x/0.3.x provider (TypeScript → lib/)
 │       ├── src/
 │       │   ├── failover.ts   # sticky pool, classification, persisted state
 │       │   ├── adapter.ts    # LlmAdapter + /alpha/generate transport + failover loop
@@ -328,11 +433,15 @@ pnpm check            # build DSH + run tests + syntax-check OpenCode
 
 pnpm build            # build packages/dsh (tsc)
 pnpm test             # DSH unit tests + OpenCode syntax check
+pnpm proxy:test       # cargo test (Rust proxy unit + integration tests)
+pnpm proxy:build      # cargo build --release
+pnpm check:all        # pnpm check + pnpm proxy:test
 pnpm --filter dsh-multi-commandcode-provider test
 pnpm --filter opencode-multi-commandcode-provider check
 ```
 
 - `packages/dsh/lib` is committed so `dsh plugin add file:…` / git installs work without a build step; run `pnpm build` after editing `src/`.
+- `packages/proxy` is a standalone Rust crate (`cargo test`); its build output lives in `packages/proxy/target/` (gitignored).
 - CI runs the same checks on every push/PR.
 - When publishing to npm: `npm publish --workspace packages/opencode` and `npm publish --workspace packages/dsh` (or `pnpm publish --filter ...`).
 
@@ -343,7 +452,8 @@ pnpm --filter opencode-multi-commandcode-provider check
 | Target | Version | Validation |
 |---|---|---|
 | OpenCode | 2.5.1 | Live plugin load + Command Code request; sticky quota rotation; 403 permission disable; `commandcode_failover` tool; clean model names in OpenCode and T3 Code. |
-| DSH | 0.2.1-rc.2 | Package installs into an isolated profile, appears in `--dump-config` / `--dump-config-schema` with the new config fields, module imports cleanly, build + failover unit tests pass. Live DSH model requests are not part of the automated validation. |
+| DSH | 0.2.1-rc.2 | Package installs into an isolated profile, appears in `--dump-config` / `--dump-config-schema` with the new config fields, module imports cleanly, build + failover unit tests pass. Live DSH model requests are not part of the automated validation. DSH 0.3 has runtime shims (`llmFailure`, image target fields, key validation) and a widened peer range; not live-tested yet. |
+| Rust proxy | Command Code Provider API | `cargo test` (5 unit + 1 integration failover test) and a live `POST /v1/chat/completions`, `GET /v1/models`, `GET /healthz` run against Command Code with two saved accounts. |
 | OpenCode package | Node ≥ 22 | `node --check` in CI. |
 | DSH package | Node `^22.19.0 \|\| >=24.0.0` | `tsc` build + `node --test` in CI. |
 

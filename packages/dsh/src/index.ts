@@ -24,7 +24,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { assertUsableApiKey, errorChain, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm'
+import { errorChain, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm'
 import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
@@ -183,6 +183,23 @@ function liveConfig(config: LiveConfig): Config {
 /** Resolved connection facts per provider route, keyed by route id. */
 export type ResolvedAccounts = Map<string, CommandCodeGoConnectionOptions>
 
+function assertUsableApiKey(raw: string, ref: string): string {
+  const key = raw.trim()
+  if (
+    key.length === 0
+    || Array.from(key).some(ch => {
+      const code = ch.charCodeAt(0)
+      return code < 0x20 || code >= 0x7f
+    })
+  ) {
+    throw new LlmError(
+      `commandcode-go-provider: the API key resolved from ${ref} is blank or contains characters no HTTP header can carry; set ${ref} to the raw key alone`,
+      'INVALID_CREDENTIAL',
+    )
+  }
+  return key
+}
+
 /** Whether the config declares named accounts rather than the default single one. */
 function multiAccount(config: Config): boolean {
   return Object.keys(config.accounts ?? {}).length > 0
@@ -281,11 +298,11 @@ export function apply(ctx: Context, config: LiveConfig): void {
     const credentials = ctx.get('credentials')
     if (credentials !== undefined) {
       const hit = await credentials.resolve(ref)
-      if (hit !== undefined) return assertUsableApiKey(hit.value, 'commandcode-go-provider', ref)
+      if (hit !== undefined) return assertUsableApiKey(hit.value, ref)
     } else {
       const ambient = launchEnvironmentOf(ctx).get(ref)
       if (ambient !== undefined && ambient.value.length > 0) {
-        return assertUsableApiKey(ambient.value, 'commandcode-go-provider', ref)
+        return assertUsableApiKey(ambient.value, ref)
       }
     }
     throw new LlmError(

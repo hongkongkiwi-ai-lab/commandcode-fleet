@@ -18,6 +18,7 @@
  */
 
 import { contentHasImage, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { llmFailure } from './llm-error.js'
 import type {
   ContentBlock,
   FinishReason,
@@ -311,7 +312,7 @@ function safeParseJson(raw: string): unknown {
 function imagePart(ref: ImageAttachmentRef, images: RequestImages | undefined): CcUserPart {
   const version = images?.get(ref.attachmentId)
   if (version === undefined) {
-    throw new LlmError(`no request bytes resolved for image attachment ${ref.attachmentId}`, 'MISSING_ATTACHMENT')
+    throw llmFailure(`no request bytes resolved for image attachment ${ref.attachmentId}`, 'MISSING_ATTACHMENT')
   }
   return {
     type: 'image',

@@ -60,6 +60,7 @@ import {
 } from './protocol.js'
 import type { RequestImages } from './protocol.js'
 import type { FailoverAccount } from './failover.js'
+import { llmFailure } from './llm-error.js'
 
 /** One catalog model advertised by the adapter. */
 export interface CommandCodeGoModel {
@@ -178,12 +179,15 @@ const REQUEST_IMAGE_POLICY = { maxPixels: 4_194_304, maxBytes: 1_048_576 }
  * `width`/`height`, earlier releases read `maxPixels`, and each validates only
  * the fields it knows, so one target serves either runtime.
  */
-function requestImageTarget(ref: ImageAttachmentRef): ImageRequestTarget & { maxPixels: number } {
+function requestImageTarget(ref: ImageAttachmentRef): ImageRequestTarget {
+  const base = requestImageDimensions(ref.width, ref.height, REQUEST_IMAGE_POLICY.maxPixels)
   return {
-    ...requestImageDimensions(ref.width, ref.height, REQUEST_IMAGE_POLICY.maxPixels),
+    ...base,
     maxPixels: REQUEST_IMAGE_POLICY.maxPixels,
     maxBytes: REQUEST_IMAGE_POLICY.maxBytes,
-  }
+    maxImageBytes: REQUEST_IMAGE_POLICY.maxBytes,
+    imageTargetBytes: REQUEST_IMAGE_POLICY.maxBytes,
+  } as ImageRequestTarget
 }
 
 function effortInfo(effort: string): { id: ReturnType<typeof ReasoningEffortId>, name: string } {
@@ -208,7 +212,7 @@ function requestImageVersions(
   return (block) => {
     const bytes = lengths.get(block.attachment.attachmentId)
     if (bytes === undefined) {
-      throw new LlmError(`no request bytes resolved for image attachment ${block.attachment.attachmentId}`, 'MISSING_ATTACHMENT')
+      throw llmFailure(`no request bytes resolved for image attachment ${block.attachment.attachmentId}`, 'MISSING_ATTACHMENT')
     }
     return base64Length(bytes)
   }
@@ -487,10 +491,10 @@ export class CommandCodeGoAdapter extends LlmAdapter {
     if (!response.ok) {
       const raw = await response.text().catch(() => '')
       const detail = gatewayErrorDetail(raw)
-      const error = new LlmError(
+      const error = llmFailure(
         `${detail ?? raw} [model=${options.model}]`,
         upstreamErrorCode(response.status, detail ?? raw),
-        { status: response.status },
+        response.status,
       )
       ;(error as LlmError & { providerResponseBody?: string }).providerResponseBody = raw
       throw error
@@ -505,10 +509,10 @@ export class CommandCodeGoAdapter extends LlmAdapter {
       // message is the only account of what went wrong.
       if (event.type === 'error') {
         const { detail, status } = streamErrorDetail(event)
-        const error = new LlmError(
+        const error = llmFailure(
           `${detail} [model=${options.model}]`,
           upstreamErrorCode(status ?? 500, detail),
-          status === undefined ? undefined : { status },
+          status,
         )
         ;(error as LlmError & { providerResponseBody?: string }).providerResponseBody = JSON.stringify(event)
         throw error

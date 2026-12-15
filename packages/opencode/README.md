@@ -1,6 +1,6 @@
 # opencode-multi-commandcode-provider
 
-OpenCode plugin for multiple Command Code accounts with **sticky automatic failover** and clean model names.
+OpenCode plugin for multiple provider accounts with **sticky automatic failover** (default providers: `commandcode`, `deepseek`) and clean Command Code model names.
 
 See the [root README](../../README.md) for full behavior, configuration, troubleshooting and state details.
 
@@ -28,8 +28,12 @@ Then reload OpenCode (`opencode service restart`).
 - Drains the current `commandcode` account until it hits a quota window (5h/weekly/daily/monthly/billing), a permission/auth failure (`401`/`403`/`MODEL_NOT_IN_PLAN`), a rate limit or a server error; then retries on the next healthy account with the same provider/model/settings. Sticky — stays on the account that took over until it fails too.
 - Syncs OpenCode's active credential on switch so usage panels report the real serving account.
 - Strips the `[CMD] ` model-name prefix.
-- Exposes the `commandcode_failover` tool (`status`, `use`, `enable`, `disable`, `reset`).
+- Exposes the `commandcode_failover` tool (`status`, `use`, `enable`, `disable`, `reset`, optional `providerID`).
 - Caches credential lookups with event-driven invalidation and reloads shared state across OpenCode processes.
+
+## Providers
+
+Default provider list: `commandcode,deepseek`. Set `options.providers` (when installed as a package with options) or `MULTI_COMMANDCODE_PROVIDERS="commandcode,deepseek,zai-coding-plan"` (local file plugin). Credentials must be stored for the provider in OpenCode and use Bearer auth.
 
 ## State
 

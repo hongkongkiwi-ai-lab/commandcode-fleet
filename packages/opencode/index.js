@@ -2,7 +2,28 @@ import fs from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
-const PROVIDER_ID = "commandcode"
+const COMMANDCODE_PROVIDER_ID = "commandcode"
+const DEFAULT_PROVIDERS = ["commandcode", "deepseek"]
+let providerIds = new Set(
+  (process.env.MULTI_COMMANDCODE_PROVIDERS ?? DEFAULT_PROVIDERS.join(","))
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean),
+)
+if (providerIds.size === 0) providerIds = new Set(DEFAULT_PROVIDERS)
+
+function normalizeProviderList(value) {
+  const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : []
+  return [...new Set(list.map((entry) => (typeof entry === "string" ? entry.trim() : "")).filter(Boolean))]
+}
+
+function configuredProviders(ctx) {
+  const fromOptions = normalizeProviderList(ctx?.options?.providers)
+  if (fromOptions.length > 0) return fromOptions
+  const fromEnv = normalizeProviderList(process.env.MULTI_COMMANDCODE_PROVIDERS)
+  if (fromEnv.length > 0) return fromEnv
+  return DEFAULT_PROVIDERS
+}
 const CACHE_ROOT = process.env.XDG_CACHE_HOME || join(homedir(), ".cache")
 const STATE_BASE = process.env.MULTI_COMMANDCODE_STATE_DIR || join(CACHE_ROOT, "multi-commandcode-provider", "opencode")
 const STATE_FILE = join(STATE_BASE, "state.json")
@@ -14,7 +35,7 @@ const FAILOVER_STATUS = new Set([401, 402, 403, 429, 500, 502, 503, 504, 529])
 
 function log(message) {
   try {
-    console.warn(`[commandcode-failover] ${message}`)
+    console.warn(`[multi-commandcode-provider] ${message}`)
   } catch {}
 }
 
@@ -151,12 +172,12 @@ function accountHealth(state, integrationID, credentialID, modelID, now = Date.n
 const ACCOUNTS_TTL_MS = 30_000
 const KEY_TTL_MS = 5 * 60_000
 
-let cachedIntegration = { id: PROVIDER_ID, expires: 0 }
+const integrationCache = new Map()
 const accountsCache = new Map()
 const keyCache = new Map()
 
 function invalidateCaches() {
-  cachedIntegration = { id: PROVIDER_ID, expires: 0 }
+  integrationCache.clear()
   accountsCache.clear()
   keyCache.clear()
 }
@@ -166,15 +187,16 @@ function markActiveCached(integrationID, credentialID) {
   if (cached) cached.value.activeID = credentialID
 }
 
-async function resolveIntegrationID(ctx) {
-  if (Date.now() < cachedIntegration.expires) return cachedIntegration.id
+async function resolveIntegrationID(ctx, providerID = COMMANDCODE_PROVIDER_ID) {
+  const cached = integrationCache.get(providerID)
+  if (cached && Date.now() < cached.expires) return cached.id
   try {
-    const provider = (await ctx.provider.get({ providerID: PROVIDER_ID })).data
-    const integrationID = String(provider?.integrationID ?? PROVIDER_ID)
-    cachedIntegration = { id: integrationID, expires: Date.now() + 60_000 }
+    const provider = (await ctx.provider.get({ providerID })).data
+    const integrationID = String(provider?.integrationID ?? providerID)
+    integrationCache.set(providerID, { id: integrationID, expires: Date.now() + 60_000 })
     return integrationID
   } catch {
-    return PROVIDER_ID
+    return providerID
   }
 }
 
@@ -296,7 +318,7 @@ function clampRetryAfter(value) {
 }
 
 function sessionModelKey(sessionID, model) {
-  return `${sessionID ?? "?"}|${model?.providerID ?? PROVIDER_ID}|${model?.id ?? "?"}`
+  return `${sessionID ?? "?"}|${model?.providerID ?? ""}|${model?.id ?? "?"}`
 }
 
 const attemptsByRequest = new WeakMap()
@@ -320,8 +342,8 @@ async function onRequest(ctx, event) {
   try {
     pruneTrackers()
     const model = event?.model
-    if (!model || model.providerID !== PROVIDER_ID) return
-    const integrationID = await resolveIntegrationID(ctx)
+    if (!model || !providerIds.has(model.providerID)) return
+    const integrationID = await resolveIntegrationID(ctx, model.providerID)
     const selected = await selectWithKey(ctx, integrationID, model.id)
     if (!selected) return
     const state = getState()
@@ -552,7 +574,7 @@ async function onRetry(ctx, event) {
   try {
     pruneTrackers()
     const model = event?.model
-    if (!model || model.providerID !== PROVIDER_ID) return
+    if (!model || !providerIds.has(model.providerID)) return
     const key = sessionModelKey(event.sessionID, model)
     const failure = lastFailureBySessionModel.get(key)
     const attempt = failure?.attempt ?? lastAttemptBySessionModel.get(key)
@@ -571,7 +593,7 @@ async function onRetry(ctx, event) {
     )
     if (!classification) return
 
-    const integrationID = await resolveIntegrationID(ctx)
+    const integrationID = await resolveIntegrationID(ctx, model.providerID ?? attempt.providerID)
     const state = getState()
     const account = ensureAccount(state, integrationID, attempt.credentialID)
     account.lastStatus = error.status
@@ -623,7 +645,7 @@ async function onRetry(ctx, event) {
 function formatState(state, integrationID, accounts, activeID) {
   const integration = ensureIntegration(state, integrationID)
   const now = Date.now()
-  const lines = [`commandcode-failover: `]
+  const lines = [`multi-commandcode-provider (${integrationID}):`]
   if (accounts.length === 0) {
     lines.push(`  no saved commandcode API-key accounts`)
     return lines.join("\n")
@@ -655,11 +677,12 @@ async function registerTool(ctx) {
     editor.add({
       name: "commandcode_failover",
       description:
-        "Inspect or manage Command Code sticky account failover (status, use, enable, disable, reset).",
+        "Inspect or manage sticky multi-account failover (status, use, enable, disable, reset) for a provider.",
       input: {
         type: "object",
         properties: {
           action: { type: "string", enum: ["status", "use", "enable", "disable", "reset"] },
+          providerID: { type: "string" },
           credentialID: { type: "string" },
           label: { type: "string" },
         },
@@ -670,7 +693,13 @@ async function registerTool(ctx) {
         try {
           const data = isRecord(input) ? input : {}
           const action = typeof data.action === "string" ? data.action : "status"
-          const integrationID = await resolveIntegrationID(ctx)
+          const providerID =
+            typeof data.providerID === "string" && data.providerID.trim().length > 0
+              ? data.providerID.trim()
+              : providerIds.has(COMMANDCODE_PROVIDER_ID)
+                ? COMMANDCODE_PROVIDER_ID
+                : [...providerIds][0] ?? COMMANDCODE_PROVIDER_ID
+          const integrationID = await resolveIntegrationID(ctx, providerID)
           const state = getState()
           const integration = ensureIntegration(state, integrationID)
           const { accounts, activeID } = await listAccounts(ctx, integrationID, true)
@@ -743,9 +772,16 @@ export default {
     return {}
   },
   async setup(ctx) {
-    await ctx.session.hook("http.request", (event) => onRequest(ctx, event), { providerID: PROVIDER_ID })
-    await ctx.session.hook("http.response", (event) => onResponse(event), { providerID: PROVIDER_ID })
-    await ctx.session.hook("retry", (event) => onRetry(ctx, event), { providerID: PROVIDER_ID })
+    providerIds = new Set(configuredProviders(ctx))
+    for (const providerID of providerIds) {
+      try {
+        await ctx.session.hook("http.request", (event) => onRequest(ctx, event), { providerID })
+        await ctx.session.hook("http.response", (event) => onResponse(event), { providerID })
+        await ctx.session.hook("retry", (event) => onRetry(ctx, event), { providerID })
+      } catch (error) {
+        log(`hook registration failed for ${providerID}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     try {
       await registerTool(ctx)
     } catch (error) {
@@ -753,9 +789,9 @@ export default {
     }
     try {
       await ctx.model?.transform?.((editor) => {
-        for (const model of editor.list(PROVIDER_ID)) {
+        for (const model of editor.list(COMMANDCODE_PROVIDER_ID)) {
           if (typeof model.name === "string" && model.name.startsWith("[CMD] ")) {
-            editor.update(PROVIDER_ID, model.id, (entry) => {
+            editor.update(COMMANDCODE_PROVIDER_ID, model.id, (entry) => {
               if (typeof entry.name === "string") entry.name = entry.name.replace(/^\[CMD\]\s*/, "")
             })
           }

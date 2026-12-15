@@ -17,6 +17,7 @@
  * @module dsh-commandcode-go-provider/protocol
  */
 import { contentHasImage, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm';
+import { llmFailure } from './llm-error.js';
 import { platform, arch } from 'node:os';
 /**
  * Gateway version pinned to a known-good Command Code CLI release.
@@ -215,7 +216,7 @@ function safeParseJson(raw) {
 function imagePart(ref, images) {
     const version = images?.get(ref.attachmentId);
     if (version === undefined) {
-        throw new LlmError(`no request bytes resolved for image attachment ${ref.attachmentId}`, 'MISSING_ATTACHMENT');
+        throw llmFailure(`no request bytes resolved for image attachment ${ref.attachmentId}`, 'MISSING_ATTACHMENT');
     }
     return {
         type: 'image',

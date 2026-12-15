@@ -69,6 +69,7 @@ import { attributionHeaders, CONTEXT_WINDOW_EXCEEDED_CODE, errorChain, IMAGE_OFF
 import { requestImageDimensions } from '@deepseek-ai/dsh-attachment';
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout';
 import { buildRequest, CC_VERSION, chunkState, collectRequestImages, DEFAULT_MAX_TOKENS, eventToChunks, GATEWAY_EFFORTS, gatewayErrorDetail, parseEventStream, streamErrorDetail, } from './protocol.js';
+import { llmFailure } from './llm-error.js';
 /** Default maximum idle interval while an adapter stream read is outstanding. */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000;
 /** Default combined request/response context capacity. */
@@ -112,10 +113,13 @@ const REQUEST_IMAGE_POLICY = { maxPixels: 4_194_304, maxBytes: 1_048_576 };
  * the fields it knows, so one target serves either runtime.
  */
 function requestImageTarget(ref) {
+    const base = requestImageDimensions(ref.width, ref.height, REQUEST_IMAGE_POLICY.maxPixels);
     return {
-        ...requestImageDimensions(ref.width, ref.height, REQUEST_IMAGE_POLICY.maxPixels),
+        ...base,
         maxPixels: REQUEST_IMAGE_POLICY.maxPixels,
         maxBytes: REQUEST_IMAGE_POLICY.maxBytes,
+        maxImageBytes: REQUEST_IMAGE_POLICY.maxBytes,
+        imageTargetBytes: REQUEST_IMAGE_POLICY.maxBytes,
     };
 }
 function effortInfo(effort) {
@@ -136,7 +140,7 @@ function requestImageVersions(versions) {
     return (block) => {
         const bytes = lengths.get(block.attachment.attachmentId);
         if (bytes === undefined) {
-            throw new LlmError(`no request bytes resolved for image attachment ${block.attachment.attachmentId}`, 'MISSING_ATTACHMENT');
+            throw llmFailure(`no request bytes resolved for image attachment ${block.attachment.attachmentId}`, 'MISSING_ATTACHMENT');
         }
         return base64Length(bytes);
     };
@@ -385,7 +389,7 @@ export class CommandCodeGoAdapter extends LlmAdapter {
         if (!response.ok) {
             const raw = await response.text().catch(() => '');
             const detail = gatewayErrorDetail(raw);
-            const error = new LlmError(`${detail ?? raw} [model=${options.model}]`, upstreamErrorCode(response.status, detail ?? raw), { status: response.status });
+            const error = llmFailure(`${detail ?? raw} [model=${options.model}]`, upstreamErrorCode(response.status, detail ?? raw), response.status);
             error.providerResponseBody = raw;
             throw error;
         }
@@ -398,7 +402,7 @@ export class CommandCodeGoAdapter extends LlmAdapter {
             // message is the only account of what went wrong.
             if (event.type === 'error') {
                 const { detail, status } = streamErrorDetail(event);
-                const error = new LlmError(`${detail} [model=${options.model}]`, upstreamErrorCode(status ?? 500, detail), status === undefined ? undefined : { status });
+                const error = llmFailure(`${detail} [model=${options.model}]`, upstreamErrorCode(status ?? 500, detail), status);
                 error.providerResponseBody = JSON.stringify(event);
                 throw error;
             }
