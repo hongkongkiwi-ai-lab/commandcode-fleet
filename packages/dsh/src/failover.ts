@@ -70,6 +70,12 @@ const MAX_COOLDOWN = 31 * DAY
 
 function defaultStatePath(): string {
   const cache = process.env.XDG_CACHE_HOME || join(homedir(), '.cache')
+  const base = process.env.MULTI_COMMANDCODE_STATE_DIR || join(cache, 'multi-commandcode-provider', 'dsh')
+  return join(base, 'state.json')
+}
+
+function legacyStatePath(): string {
+  const cache = process.env.XDG_CACHE_HOME || join(homedir(), '.cache')
   return join(cache, 'dsh-multi-commandcode-provider', 'state.json')
 }
 
@@ -325,11 +331,14 @@ export class FailoverPool {
   }
 
   private load(): PoolState {
-    try {
-      return normalizeState(JSON.parse(fs.readFileSync(this.statePath, 'utf8')))
-    } catch {
-      return normalizeState(undefined)
+    for (const file of [this.statePath, legacyStatePath()]) {
+      try {
+        return normalizeState(JSON.parse(fs.readFileSync(file, 'utf8')))
+      } catch {
+        // Try the next fallback.
+      }
     }
+    return normalizeState(undefined)
   }
 
   private persist(): void {

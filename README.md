@@ -1,25 +1,114 @@
 # multi-commandcode-provider
 
-Multi-account Command Code provider plugins with **sticky automatic failover** for two harnesses:
+[![CI](https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/actions/workflows/ci.yml/badge.svg)](https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-| Package | Harness | Location |
-|---|---|---|
-| `opencode-multi-commandcode-provider` | [OpenCode](https://opencode.ai) (v2 plugin API) | [`opencode/`](./opencode) |
-| `dsh-multi-commandcode-provider` | [DeepSeek Harness (DSH)](https://github.com/jiesou/dsh-commandcode-go-provider) 0.2.x | [`dsh/`](./dsh) |
+**Multi-account Command Code provider plugins with sticky automatic failover — for both [OpenCode](https://opencode.ai) and [DeepSeek Harness (DSH)](https://github.com/jiesou/dsh-commandcode-go-provider).**
 
-Both plugins drain the current Command Code account until it runs out of quota or hits a permission/auth failure, then switch to the next healthy account. The provider, model, endpoint and all other settings pass through unchanged — only the account credential changes.
+Command Code subscriptions have 5-hour and weekly windows and per-model plan gates. Instead of running dry on one account while another sits idle, these plugins drain one account at a time and rotate to the next healthy one automatically — same provider, same model, same settings, only the credential changes.
 
-## Behavior
+| Package | Harness | Status | Location |
+|---|---|---|---|
+| `opencode-multi-commandcode-provider` | OpenCode 2.x | Tested on OpenCode **2.5.1** | [`packages/opencode`](./packages/opencode) |
+| `dsh-multi-commandcode-provider` | DeepSeek Harness 0.2.x | Validated on DSH **0.2.1-rc.2** | [`packages/dsh`](./packages/dsh) |
 
-- **Sticky drain** — the active account is used until it fails; switching is not round-robin. Once a quota window resets, the provider stays on the account that took over until *it* fails, then wraps to the next healthy account.
-- **Quota (5-hour / weekly / daily / monthly / billing)** — parsed from Command Code's `rateLimit.window` + `rateLimit.reset` when present, or from the error wording; the account is blocked account-wide until the reset time (default 5h when no reset is given). The in-flight request is retried on the next account.
-- **Permission / auth (`403`, `401`, `PERMISSION`, `AUTH`, `MODEL_NOT_IN_PLAN`)** — the account is disabled until manually reset.
-- **Rate limit / 5xx** — temporary cooldown (60s or `retry-after`).
-- Safe to replay: a request that has already streamed output is never replayed on another account.
+---
 
-## OpenCode
+## Table of contents
 
-### Install
+- [Why](#why)
+- [How failover works](#how-failover-works)
+- [Failure handling](#failure-handling)
+- [State files](#state-files)
+- [OpenCode plugin](#opencode-plugin)
+  - [Install](#opencode-install)
+  - [Add Command Code accounts](#add-command-code-accounts)
+  - [Usage](#opencode-usage)
+  - [Configuration](#opencode-configuration)
+- [DeepSeek Harness (DSH) plugin](#deepseek-harness-dsh-plugin)
+  - [Install](#dsh-install)
+  - [Configuration](#dsh-configuration)
+  - [Legacy per-account routes](#legacy-per-account-routes)
+- [Configuration reference](#configuration-reference)
+- [Development](#development)
+- [Compatibility & validation](#compatibility--validation)
+- [Troubleshooting](#troubleshooting)
+- [Credits](#credits)
+- [License](#license)
+
+---
+
+## Why
+
+Command Code lets one subscription call many models, but usage limits are account-wide and a plan gate (for example `MODEL_NOT_IN_PLAN`) can stop a request on one account. If you have two (or more) Command Code accounts:
+
+- **Without failover** you manually switch credentials when one runs out — or a turn fails mid-session.
+- **With this repo** the current account is used until it actually fails. The request is retried on the next healthy account with the exact same provider, model, base URL, headers and body. If a quota window resets later, you stay on the working account until *it* fails too, then wrap back around.
+
+The plugins are deliberately thin: they own **account selection, failure classification and sticky state**; model catalogs, protocol translation, tools, reasoning effort and images remain with the harness's Command Code provider (`opencode-cmd-provider` for OpenCode, the DSH adapter in `packages/dsh`).
+
+## How failover works
+
+```text
+request ──► sticky account A ──► 200 OK, stream output       (stay on A)
+                    │
+                    ├─► 429 quota window / 403 permission / 429 rate limit / 5xx
+                    │        │
+                    │        ├─ record account state (blocked / disabled / cooldown)
+                    │        └─ retry the same request on account B (before any output)
+                    │
+                    └─► once A's window resets, stay on B until B fails ──► wrap to A
+```
+
+Rules:
+
+- **Sticky drain, not round-robin.** The current account is preferred as long as it is healthy. A wrap only happens when the active account fails.
+- **No replay after output.** Failover only happens before the first streamed chunk reaches the consumer. A partially streamed turn is surfaced as-is.
+- **Same settings.** Only the `Authorization` header changes (OpenCode) or the connection/key pair passed to the adapter (DSH). Provider, model, reasoning effort, images, headers and body are untouched.
+- **Account-wide quota blocks.** A quota window blocks that account for the window (default 5 hours when the upstream gives no reset time). This matches "use up one account, then switch".
+- **Manual reset for disabled accounts.** Permission/auth failures disable the account until you reset it.
+
+## Failure handling
+
+| Failure | Detection | Action | Blocked for |
+|---|---|---|---|
+| Quota window (`fiveHour` / `weekly` / `daily` / `monthly` / billing) | `rateLimit.window` + `rateLimit.reset` in the error body, or `usage limit for your plan` / `5-hour` / `weekly` / `PREMIUM_CREDITS_EXHAUSTED` / `USAGE_EXCEEDED` text; OpenCode `provider.quota` / `402`; DSH `QUOTA`/`ACCOUNT_QUOTA` | Block the account and retry on the next one | Until `reset` (or default: 5h / 7d / 24h / 30d) |
+| Permission / auth | `401`/`403`, OpenCode `provider.auth`, DSH `PERMISSION`/`AUTH`/`INVALID_CREDENTIAL`, `MODEL_NOT_IN_PLAN` | Disable the account and retry on the next one | Until manual reset |
+| Rate limit (burst) | `429` without a quota window | Cooldown | 60s or `retry-after` |
+| Server error | `5xx` / DSH `SERVER` | Cooldown | 60s |
+| Missing credential | DSH `MISSING_CREDENTIAL` | Cooldown and try the next account | 60s |
+| Invalid request / context window / abort / image offload | `400`, `ABORTED`, `TIMEOUT`, `CONTEXT_WINDOW_EXCEEDED`, `IMAGE_OFFLOAD_REQUIRED` | No failover — surfaced unchanged | — |
+
+> **Note:** a `403 MODEL_NOT_IN_PLAN` disables the *account* for all models until reset, because the account cannot serve the requested plan-gated model. Use the OpenCode `commandcode_failover` tool (or edit/remove the DSH state file) to re-enable it.
+
+## State files
+
+Both harnesses store durable state under one cache root, with **separate files per harness** because account identifiers differ (`cred_…` credential IDs in OpenCode vs account keys in DSH):
+
+| Harness | Default path |
+|---|---|
+| OpenCode | `~/.cache/multi-commandcode-provider/opencode/state.json` |
+| DSH | `~/.cache/multi-commandcode-provider/dsh/state.json` |
+
+Override the cache root with `XDG_CACHE_HOME`, or override the full state directory with `MULTI_COMMANDCODE_STATE_DIR`.
+
+The files hold only credential IDs/labels, quota windows, cooldowns and disabled flags — **never API keys**. Writes are atomic (`tmp` + rename, mode `0600`) and skipped when nothing changed. OpenCode also reloads the file when another OpenCode process changes it; legacy paths (`~/.cache/opencode/commandcode-failover-state.json`, `~/.cache/dsh-multi-commandcode-provider/state.json`) are read as a fallback on first load.
+
+---
+
+## OpenCode plugin
+
+`packages/opencode` → npm package `opencode-multi-commandcode-provider`.
+
+### OpenCode install
+
+**Requirements**
+
+- OpenCode **2.x** (v2 plugin API; tested on 2.5.1)
+- [`opencode-cmd-provider`](https://github.com/rashidrazak/opencode-cmd-provider) — provides the `commandcode` provider and its model catalog
+- Two or more `commandcode` credentials saved in OpenCode
+
+**1. Install the plugin**
 
 Once published to npm:
 
@@ -27,38 +116,69 @@ Once published to npm:
 opencode plugin add opencode-multi-commandcode-provider
 ```
 
-Using a local checkout (OpenCode 2.5.x local plugin discovery):
+From a local checkout (OpenCode 2.5.x local plugin discovery):
 
 ```sh
 git clone https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider.git
-ln -sf "$PWD/multi-commandcode-provider/opencode/index.js" ~/.config/opencode/plugins/multi-commandcode-provider.js
+ln -sf "$PWD/multi-commandcode-provider/packages/opencode/index.js" \
+  ~/.config/opencode/plugins/multi-commandcode-provider.js
 ```
 
-Reload OpenCode (`opencode service restart` / `opencode reload`).
+Reload OpenCode:
 
-The plugin requires the `opencode-cmd-provider` plugin (the `commandcode` provider) and at least one saved `commandcode` API-key credential. Add accounts with `/connect` or `opencode auth login commandcode`; OpenCode stores multiple credentials for the same integration and the plugin rotates between them.
+```sh
+opencode service restart   # or: opencode reload
+```
 
-### Features
+**2. Add your Command Code accounts**
 
-- Sticky failover between all saved `commandcode` API-key credentials, driven by OpenCode's `http.request` / `http.response` / `retry` session hooks.
-- Reuses the host's provider settings (baseURL, headers, model, body) and syncs OpenCode's active credential on switch so usage panels report the account actually serving traffic.
-- Caches credential listings/keys (30s / 5m) with invalidation on `credential.*`, `integration.*`, `provider.*` events so the per-request path is just a header write.
-- Strips the `[CMD] ` model-name prefix (`Muse Ember 1.1` instead of `[CMD] Muse Ember 1.1`).
-- State is stored at `~/.cache/opencode/commandcode-failover-state.json` and reloaded when changed by another OpenCode process; business state is only written on switches/classifications.
-- Management tool `commandcode_failover`:
-  - `status` — account health, current account, cooldowns/quota windows
-  - `use` (credentialID/label), `enable`, `disable`, `reset`
+Use `/connect` in the TUI or the CLI, once per account:
 
-### Configuration
+```sh
+opencode auth login commandcode
+```
 
-Nothing required. Optional provider settings in `~/.config/opencode/opencode.json`:
+OpenCode stores multiple credentials for the same integration. Verify with:
+
+```sh
+opencode auth export     # shows both commandcode credentials (secrets included — redact before sharing)
+opencode auth switch commandcode "CommandCode (account-2)"
+```
+
+The plugin picks the native active credential first, then drains on failure and keeps OpenCode's active credential in sync after a switch (so usage panels and `cmd_plan_summary` report the account actually serving traffic).
+
+**3. Select a `commandcode` model** with `/models` and chat. The plugin strips the `[CMD] ` display prefix, so models appear as `Claude Fable 5`, `Muse Ember 1.1`, etc.
+
+### OpenCode usage
+
+Nothing needs to be configured. Inspect or manage accounts with the `commandcode_failover` tool (ask the agent: *"call commandcode_failover status"*):
+
+| Action | Arguments | Effect |
+|---|---|---|
+| `status` | — | Account health, current account, cooldowns/quota windows |
+| `use` | `credentialID` or `label` | Make an account current (sticky) |
+| `enable` | `credentialID` or `label` | Re-enable a disabled account and clear its block |
+| `disable` | `credentialID` or `label` | Remove an account from rotation |
+| `reset` | optional `credentialID` / `label` | Clear disabled/cooldown/quota state for one or all accounts |
+
+The plugin also provides:
+
+- **Event-driven caches** — account list (30s TTL) and resolved keys (5m TTL) are cached and invalidated on `credential.*`, `integration.*`, `provider.*` events, so the per-request path is an in-memory lookup + header write.
+- **Clean model names** — strips `[CMD] ` from `commandcode` model display names via `model.transform`.
+- **Shared state reload** — picks up changes made by another OpenCode process (e.g. T3 Code's spawned server) within 2 seconds.
+- **Bounded trackers** — per-session attempt/failure maps prune entries older than 1 hour.
+
+### OpenCode configuration
+
+Optional settings in `~/.config/opencode/opencode.json`:
 
 ```jsonc
 {
   "providers": {
     "commandcode": {
       "settings": {
-        // useful for faster rotation on burst 429s; opencode-cmd-provider otherwise retries the same key twice first
+        // Rotate faster on burst 429s. opencode-cmd-provider otherwise retries the
+        // same key twice before surfacing the error to the failover hook.
         "maxRetries": 0
       }
     }
@@ -66,70 +186,190 @@ Nothing required. Optional provider settings in `~/.config/opencode/opencode.jso
 }
 ```
 
-## DeepSeek Harness (DSH)
+The plugin itself has no required options.
 
-### Install
+---
+
+## DeepSeek Harness (DSH) plugin
+
+`packages/dsh` → npm package `dsh-multi-commandcode-provider`. Bidirectional fork of [`jiesou/dsh-commandcode-go-provider`](https://github.com/jiesou/dsh-commandcode-go-provider) **0.1.16** (MIT) targeting DSH `>=0.2.0-rc.2 <0.3`, extended with pooled multi-account failover.
+
+What it keeps from upstream:
+
+- Live model catalog scan from `https://api.commandcode.ai/provider/v1/models?view=client` (same catalog the official CLI reads): Go-plan models, input modalities, reasoning-effort levels.
+- Streaming over the `/alpha/generate` gateway with the full message/tool/image/reasoning translation and `/alpha/generate` retry/idle watchdog.
+- DSH credential seam (`~/.dsh/.credentials.yaml`), configurable provider entries and settings form.
+
+What it adds:
+
+- **Sticky failover pool** across accounts with the same error classification and persisted state as the OpenCode plugin.
+- Configurable pooled route (`provider`, default `commandcode`) and display name (`displayName`), plus `failover: false` for upstream-style per-account routes.
+
+### DSH install
+
+**Requirements:** DSH `>=0.2.0-rc.2 <0.3` (validated on **0.2.1-rc.2**), Node `^22.19.0 || >=24.0.0`.
 
 ```sh
-dsh plugin --profile web add file:./multi-commandcode-provider/dsh
+dsh plugin --profile web add file:./multi-commandcode-provider/packages/dsh
 ```
 
-Until the package is published to npm, point pnpm at the local directory (or a git URL with a subdirectory path if your pnpm supports it).
+(Once published to npm: `dsh plugin --profile web add dsh-multi-commandcode-provider`.)
 
-The plugin targets DSH `>=0.2.0-rc.2 <0.3` (tested against 0.2.1-rc.2). It is a fork of [`jiesou/dsh-commandcode-go-provider`](https://github.com/jiesou/dsh-commandcode-go-provider) 0.1.16 (MIT) extended with pooled multi-account failover.
+The package ships with its `cordis.patch.yml`, so it inserts itself into the profile layer stack as `commandcode-go-provider`.
 
-### Configuration
+### DSH configuration
 
-Credentials live in `~/.dsh/.credentials.yaml` (or the profile's credential service):
+**1. Credentials** in `~/.dsh/.credentials.yaml` (or via the profile's credential service):
 
 ```yaml
-COMMANDCODE_API_KEY: [key 1]
-COMMANDCODE_API_KEY_2: [key 2]
+COMMANDCODE_API_KEY: "user_account_1_key"
+COMMANDCODE_API_KEY_2: "user_account_2_key"
 ```
 
-Profile patch entry (e.g. `~/.dsh/profiles/web/cordis.patch.yml`):
+**2. Profile patch** — add the provider entry to your profile patch (for example `~/.dsh/profiles/web/cordis.patch.yml`):
 
 ```yaml
 - id: commandcode-go-provider
   name: dsh-multi-commandcode-provider
   config:
     accounts:
-      commandcode-1:
+      main:
         displayName: Command Code 1
         apiKeyEnv: COMMANDCODE_API_KEY
-      commandcode-2:
+      backup:
         displayName: Command Code 2
         apiKeyEnv: COMMANDCODE_API_KEY_2
-    failover: true            # default: one pooled route (`commandcode`) with sticky failover
-    # provider: commandcode   # pooled provider route id
-    # displayName: Command Code
-    # failover: false         # legacy upstream behavior: one provider route per account key
+    failover: true              # default — one pooled route with sticky failover
+    # provider: commandcode     # pooled provider route id (default `commandcode`)
+    # displayName: Command Code # picker label for the pooled route
     baseURL: https://api.commandcode.ai
     maxTokens: 64000
+    defaultContextWindow: 1000000
+    maxRequestImageBytes: 2097152
+    http1: false
+    # retryPolicy: { ... }      # DSH RetryPolicyConfig (per account override allowed)
 ```
 
-- With `failover: true` (default) all accounts are pooled behind one provider route (`provider`, default `commandcode`). The model picker shows that route once and requests rotate accounts automatically.
-- With `failover: false` each account key becomes its own provider route, matching the upstream plugin.
-- The model catalog is scanned live from `https://api.commandcode.ai/provider/v1/models?view=client` (Go-plan models, input modalities, reasoning efforts), like the upstream plugin.
-- State is persisted at `~/.cache/dsh-multi-commandcode-provider/state.json`. To re-enable an account disabled by a permission error, remove its entry (or the file) and reload the profile.
+With `failover: true` (the default), all accounts in `accounts` are pooled behind a single provider route (`provider`, default `commandcode`). The model picker shows that route once; requests drain accounts stickily with failover. The top-level fields above are shared defaults; every account may override `displayName`, `apiKeyEnv`, `baseURL`, `maxTokens`, `defaultContextWindow`, `maxRequestImageBytes` and `retryPolicy`.
+
+**3. State:** `~/.cache/multi-commandcode-provider/dsh/state.json` (atomic write, `0600`). To re-enable an account disabled by a permission error, remove its entry from the state file — or delete the file — and reload the profile:
+
+```sh
+rm ~/.cache/multi-commandcode-provider/dsh/state.json
+```
+
+### Legacy per-account routes
+
+Set `failover: false` to restore the upstream behaviour: each key in `accounts` becomes its own provider route (`main`, `backup`, …) with its own picker entry, sharing the scanned catalog. Useful if you want to pin specific models to specific accounts manually.
+
+---
+
+## Configuration reference
+
+### DSH `config` fields
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `accounts` | object | `{}` | Named accounts. Each key becomes a pool member (failover on) or provider route (failover off). Empty = one synthetic account from top-level fields. |
+| `failover` | boolean | `true` | Pool all accounts behind one route with sticky failover. `false` = one route per account (upstream behaviour). |
+| `provider` | string | `commandcode` | Provider route id for the pooled failover provider. |
+| `displayName` | string | `Command Code` / `Command Code Go` | Picker label. Default is `Command Code` when pooling multiple accounts, `Command Code Go` otherwise. |
+| `apiKeyEnv` | credential ref | `COMMANDCODE_API_KEY` | Default credential reference for accounts without their own. |
+| `baseURL` | URL | `https://api.commandcode.ai` | Gateway base URL (`/alpha/generate` appended). |
+| `maxTokens` | number | `64000` | Default per-request output cap. |
+| `defaultContextWindow` | number | `1000000` | Fallback context capacity when a model has no catalog value. |
+| `maxRequestImageBytes` | number | `2097152` (2 MiB) | Inline base64 image budget per request before the harness offloads the oldest images. |
+| `retryPolicy` | object | DSH default | Provider-owned retry policy (per-account overrides supported). |
+| `http1` | boolean | `false` | Send gateway traffic over HTTP/1.1 (avoids Cloudflare HTTP/2 `ENHANCE_YOUR_CALM` bursts; turns them into readable 429s). |
+
+Per-account fields: `displayName`, `apiKeyEnv`, `baseURL`, `maxTokens`, `defaultContextWindow`, `maxRequestImageBytes`, `retryPolicy`.
+
+### OpenCode plugin
+
+| Setting | Default | Description |
+|---|---|---|
+| `providers.commandcode.settings.maxRetries` | `2` | Upstream `opencode-cmd-provider` retry count on the same key before surfacing an error to failover. `0` rotates fastest on burst 429s. |
+| `MULTI_COMMANDCODE_STATE_DIR` | `~/.cache/multi-commandcode-provider/opencode` | Override the state directory. |
+
+The plugin hard-codes the `commandcode` provider and its two saved API-key credentials; no per-account configuration is needed.
+
+---
 
 ## Development
 
-```sh
-# DSH package
-cd dsh
-npm install --include=dev
-npm test        # builds TypeScript and runs test/*.test.mjs
+This is a pnpm workspace monorepo:
 
-# OpenCode package
-node --check opencode/index.js
+```text
+multi-commandcode-provider/
+├── packages/
+│   ├── opencode/          # OpenCode v2 plugin (plain ESM JS, zero runtime deps)
+│   │   ├── index.js
+│   │   └── package.json
+│   └── dsh/               # DSH 0.2.x provider (TypeScript → lib/)
+│       ├── src/
+│       │   ├── failover.ts   # sticky pool, classification, persisted state
+│       │   ├── adapter.ts    # LlmAdapter + /alpha/generate transport + failover loop
+│       │   ├── index.ts      # Cordis plugin, config schema, route registration
+│       │   ├── models.ts     # live Go catalog scan
+│       │   └── protocol.ts   # /alpha/generate wire translation
+│       ├── lib/              # built output (committed for git/file installs)
+│       ├── test/failover.test.mjs
+│       ├── cordis.patch.yml
+│       └── package.json
+├── .github/workflows/ci.yml
+├── pnpm-workspace.yaml
+├── package.json
+└── README.md
 ```
+
+```sh
+pnpm install
+pnpm check            # build DSH + run tests + syntax-check OpenCode
+
+pnpm build            # build packages/dsh (tsc)
+pnpm test             # DSH unit tests + OpenCode syntax check
+pnpm --filter dsh-multi-commandcode-provider test
+pnpm --filter opencode-multi-commandcode-provider check
+```
+
+- `packages/dsh/lib` is committed so `dsh plugin add file:…` / git installs work without a build step; run `pnpm build` after editing `src/`.
+- CI runs the same checks on every push/PR.
+- When publishing to npm: `npm publish --workspace packages/opencode` and `npm publish --workspace packages/dsh` (or `pnpm publish --filter ...`).
+
+---
+
+## Compatibility & validation
+
+| Target | Version | Validation |
+|---|---|---|
+| OpenCode | 2.5.1 | Live plugin load + Command Code request; sticky quota rotation; 403 permission disable; `commandcode_failover` tool; clean model names in OpenCode and T3 Code. |
+| DSH | 0.2.1-rc.2 | Package installs into an isolated profile, appears in `--dump-config` / `--dump-config-schema` with the new config fields, module imports cleanly, build + failover unit tests pass. Live DSH model requests are not part of the automated validation. |
+| OpenCode package | Node ≥ 22 | `node --check` in CI. |
+| DSH package | Node `^22.19.0 \|\| >=24.0.0` | `tsc` build + `node --test` in CI. |
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| OpenCode: plugin loads but no failover | Confirm the `commandcode` provider plugin (`opencode-cmd-provider`) is installed and at least two `commandcode` credentials exist (`opencode auth export`). Run the `commandcode_failover` tool with `{"action":"status"}`. |
+| OpenCode: an account got disabled after trying a model | `MODEL_NOT_IN_PLAN`/403 disables the account until reset. Run `commandcode_failover` with `{"action":"reset","credentialID":"…"}` or `{"action":"reset"}` for all accounts. |
+| OpenCode: state seems stale after editing the JSON | State is cached with a 2s reload check; use `commandcode_failover status` (forces a refresh) or restart the service. Manual edits are safe — the file is re-read when its mtime changes. |
+| OpenCode: model names still show `[CMD] ` | Ensure only `multi-commandcode-provider` is active and reload (`opencode service restart`). Old split local plugin files can be removed. |
+| DSH: no models / initial scan failed | The catalog endpoint must be reachable; the plugin keeps the previous catalog when a scan fails and logs a warning. Check `https://api.commandcode.ai/provider/v1/models?view=client`. |
+| DSH: account stuck disabled | Remove its entry or the file at `~/.cache/multi-commandcode-provider/dsh/state.json`, then reload the profile. |
+| DSH: plugin not picked up | Confirm `dsh` is `0.2.x` (the package targets `>=0.2.0-rc.2 <0.3`), the profile has the plugin installed and its `cordis.patch.yml` layer is composed (`dsh --profile web --dump-config`). |
+| Both: requests still hit the same account after a quota error | Quota errors from Command Code should include a window/limit message; check that the failure surfaces as a quota/429 response rather than a `400`. The first failure is retried on the next account in the same request. |
+
+---
 
 ## Credits
 
-- DSH provider base: [`jiesou/dsh-commandcode-go-provider`](https://github.com/jiesou/dsh-commandcode-go-provider) (MIT) — see [`dsh/LICENSE`](./dsh/LICENSE).
+- DSH provider base: [`jiesou/dsh-commandcode-go-provider`](https://github.com/jiesou/dsh-commandcode-go-provider) (MIT) — original DSH Command Code adapter and catalog scan. The DSH package retains the upstream license in [`packages/dsh/LICENSE`](./packages/dsh/LICENSE).
 - OpenCode Command Code provider: [`rashidrazak/opencode-cmd-provider`](https://github.com/rashidrazak/opencode-cmd-provider).
+- OpenCode failover API inspiration: [`AB6162/opencode-multikey`](https://github.com/AB6162/opencode-multikey).
 
 ## License
 
-MIT — see [`LICENSE`](./LICENSE). The DSH package retains the upstream MIT notice in [`dsh/LICENSE`](./dsh/LICENSE).
+MIT — see [`LICENSE`](./LICENSE). `packages/dsh` is a derivative of MIT-licensed `jiesou/dsh-commandcode-go-provider`; its upstream notice is kept in [`packages/dsh/LICENSE`](./packages/dsh/LICENSE).

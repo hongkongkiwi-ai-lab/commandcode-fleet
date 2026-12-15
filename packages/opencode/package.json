@@ -25,9 +25,19 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider.git",
-    "directory": "opencode"
+    "directory": "packages/opencode"
   },
   "engines": {
     "node": ">=22"
+  },
+  "homepage": "https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/tree/main/packages/opencode",
+  "bugs": {
+    "url": "https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "check": "node --check index.js"
   }
 }

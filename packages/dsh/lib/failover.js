@@ -17,6 +17,11 @@ const DAY = 24 * HOUR;
 const MAX_COOLDOWN = 31 * DAY;
 function defaultStatePath() {
     const cache = process.env.XDG_CACHE_HOME || join(homedir(), '.cache');
+    const base = process.env.MULTI_COMMANDCODE_STATE_DIR || join(cache, 'multi-commandcode-provider', 'dsh');
+    return join(base, 'state.json');
+}
+function legacyStatePath() {
+    const cache = process.env.XDG_CACHE_HOME || join(homedir(), '.cache');
     return join(cache, 'dsh-multi-commandcode-provider', 'state.json');
 }
 function isRecord(value) {
@@ -267,12 +272,15 @@ export class FailoverPool {
         this.state = this.load();
     }
     load() {
-        try {
-            return normalizeState(JSON.parse(fs.readFileSync(this.statePath, 'utf8')));
+        for (const file of [this.statePath, legacyStatePath()]) {
+            try {
+                return normalizeState(JSON.parse(fs.readFileSync(file, 'utf8')));
+            }
+            catch {
+                // Try the next fallback.
+            }
         }
-        catch {
-            return normalizeState(undefined);
-        }
+        return normalizeState(undefined);
     }
     persist() {
         try {

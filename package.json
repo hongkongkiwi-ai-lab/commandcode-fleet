@@ -1,0 +1,13 @@
+{
+  "name": "multi-commandcode-provider",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Multi-account Command Code provider plugins with sticky failover for OpenCode and DeepSeek Harness (DSH)",
+  "packageManager": "pnpm@11.13.1",
+  "scripts": {
+    "build": "pnpm --filter dsh-multi-commandcode-provider build",
+    "typecheck": "pnpm --filter dsh-multi-commandcode-provider typecheck",
+    "test": "pnpm --filter dsh-multi-commandcode-provider test && pnpm --filter opencode-multi-commandcode-provider check",
+    "check": "pnpm build && pnpm test"
+  }
+}

@@ -3,8 +3,10 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
 const PROVIDER_ID = "commandcode"
-const STATE_DIR = process.env.XDG_CACHE_HOME || join(homedir(), ".cache")
-const STATE_FILE = join(STATE_DIR, "opencode", "commandcode-failover-state.json")
+const CACHE_ROOT = process.env.XDG_CACHE_HOME || join(homedir(), ".cache")
+const STATE_BASE = process.env.MULTI_COMMANDCODE_STATE_DIR || join(CACHE_ROOT, "multi-commandcode-provider", "opencode")
+const STATE_FILE = join(STATE_BASE, "state.json")
+const LEGACY_STATE_FILE = join(CACHE_ROOT, "opencode", "commandcode-failover-state.json")
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 const MAX_COOLDOWN = 31 * DAY
@@ -62,14 +64,27 @@ let stateMtimeMs = 0
 let stateMtimeCheckedAt = 0
 const STATE_RELOAD_INTERVAL_MS = 2000
 
-function readStateFile() {
+function readStateFrom(file) {
   try {
-    const info = fs.statSync(STATE_FILE)
-    stateMtimeMs = info.mtimeMs
-    return normalizeState(JSON.parse(fs.readFileSync(STATE_FILE, "utf8")))
+    const info = fs.statSync(file)
+    return { mtimeMs: info.mtimeMs, state: normalizeState(JSON.parse(fs.readFileSync(file, "utf8"))) }
   } catch {
     return undefined
   }
+}
+
+function readStateFile() {
+  const primary = readStateFrom(STATE_FILE)
+  if (primary) {
+    stateMtimeMs = primary.mtimeMs
+    return primary.state
+  }
+  const legacy = readStateFrom(LEGACY_STATE_FILE)
+  if (legacy) {
+    stateMtimeMs = legacy.mtimeMs
+    return legacy.state
+  }
+  return undefined
 }
 
 function getState() {

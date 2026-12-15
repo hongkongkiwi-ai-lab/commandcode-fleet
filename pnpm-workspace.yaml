@@ -1,0 +1,5 @@
+packages:
+  - packages/*
+nodeLinker: hoisted
+minimumReleaseAgeExclude:
+  - '@deepseek-ai/cosmokit@1.10.0'

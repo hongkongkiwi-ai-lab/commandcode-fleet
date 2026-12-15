@@ -38,7 +38,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider.git",
-    "directory": "dsh"
+    "directory": "packages/dsh"
   },
   "dependencies": {
     "undici": "^8.12.4"
@@ -76,7 +76,7 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.0.5",
     "@deepseek-ai/cordis-plugin-loader": "~1.0.5",
-    "@deepseek-ai/cosmokit": "^1.10.1",
+    "@deepseek-ai/cosmokit": "1.10.0",
     "@deepseek-ai/dsh-attachment": "0.2.1-rc.2",
     "@deepseek-ai/dsh-credentials": "0.2.1-rc.2",
     "@deepseek-ai/dsh-launch-environment": "0.2.1-rc.2",
@@ -86,5 +86,12 @@
     "@deepseek-ai/schemastery": "^3.18.3",
     "@types/node": "^22.20.1",
     "typescript": "^5.9.3"
+  },
+  "homepage": "https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/tree/main/packages/dsh",
+  "bugs": {
+    "url": "https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

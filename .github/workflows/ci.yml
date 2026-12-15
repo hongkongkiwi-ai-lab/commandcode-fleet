@@ -13,17 +13,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --check opencode/index.js
+      - run: node --check packages/opencode/index.js
 
   dsh:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: dsh
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install --include=dev
-      - run: npm test
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
