@@ -7,7 +7,7 @@
  * and disabled state persist in a small JSON file so a restart does not forget
  * an exhausted account.
  *
- * @module multi-commandcode-provider/failover
+ * @module commandcode-fleet/failover
  */
 import fs from 'node:fs';
 import { homedir } from 'node:os';
@@ -17,12 +17,8 @@ const DAY = 24 * HOUR;
 const MAX_COOLDOWN = 31 * DAY;
 function defaultStatePath() {
     const cache = process.env.XDG_CACHE_HOME || join(homedir(), '.cache');
-    const base = process.env.MULTI_COMMANDCODE_STATE_DIR || join(cache, 'multi-commandcode-provider', 'dsh');
+    const base = process.env.COMMANDCODE_FLEET_STATE_DIR || join(cache, 'commandcode-fleet', 'dsh');
     return join(base, 'state.json');
-}
-function legacyStatePath() {
-    const cache = process.env.XDG_CACHE_HOME || join(homedir(), '.cache');
-    return join(cache, 'dsh-multi-commandcode-provider', 'state.json');
 }
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -42,6 +38,13 @@ function normalizeAccount(value) {
             };
         }
     }
+    const blockedModels = {};
+    if (isRecord(source.blockedModels)) {
+        for (const [modelID, reason] of Object.entries(source.blockedModels)) {
+            if (typeof reason === 'string')
+                blockedModels[modelID] = reason;
+        }
+    }
     return {
         disabled: source.disabled === true,
         ...(typeof source.disabledReason === 'string' ? { disabledReason: source.disabledReason } : {}),
@@ -49,6 +52,7 @@ function normalizeAccount(value) {
         ...(typeof source.cooldownUntil === 'number' ? { cooldownUntil: source.cooldownUntil } : {}),
         ...(typeof source.cooldownReason === 'string' ? { cooldownReason: source.cooldownReason } : {}),
         quota,
+        ...(Object.keys(blockedModels).length > 0 ? { blockedModels } : {}),
         ...(typeof source.lastStatus === 'number' ? { lastStatus: source.lastStatus } : {}),
         ...(typeof source.lastErrorType === 'string' ? { lastErrorType: source.lastErrorType } : {}),
         ...(typeof source.lastErrorMessage === 'string' ? { lastErrorMessage: source.lastErrorMessage } : {}),
@@ -244,6 +248,9 @@ export function classifyFailoverError(error, now = Date.now()) {
         const until = resetAt ?? now + durationFor(window);
         return { kind: 'quota', reason: window, until, message };
     }
+    if (/model_not_in_plan|model not in plan/i.test(text)) {
+        return { kind: 'model-block', reason: 'model-not-in-plan', message };
+    }
     if (code === 'PERMISSION' || code === 'AUTH' || code === 'INVALID_CREDENTIAL' || status === 401 || status === 403) {
         return {
             kind: 'disable',
@@ -276,15 +283,12 @@ export class FailoverPool {
         this.state = this.load();
     }
     load() {
-        for (const file of [this.statePath, legacyStatePath()]) {
-            try {
-                return normalizeState(JSON.parse(fs.readFileSync(file, 'utf8')));
-            }
-            catch {
-                // Try the next fallback.
-            }
+        try {
+            return normalizeState(JSON.parse(fs.readFileSync(this.statePath, 'utf8')));
         }
-        return normalizeState(undefined);
+        catch {
+            return normalizeState(undefined);
+        }
     }
     persist() {
         try {
@@ -304,9 +308,10 @@ export class FailoverPool {
     }
     ensureAccount(integrationID, credentialID) {
         const integration = this.ensureIntegration(integrationID);
-        integration.accounts[credentialID] ??= { quota: {} };
+        integration.accounts[credentialID] ??= { quota: {}, blockedModels: {} };
         const account = integration.accounts[credentialID];
         account.quota ??= {};
+        account.blockedModels ??= {};
         return account;
     }
     health(integrationID, credentialID, modelID, now = Date.now()) {
@@ -315,6 +320,9 @@ export class FailoverPool {
             return { healthy: false, reason: 'disabled' };
         if (account.cooldownUntil !== undefined && account.cooldownUntil > now) {
             return { healthy: false, reason: account.cooldownReason ?? 'cooldown' };
+        }
+        if (modelID.length > 0 && account.blockedModels?.[modelID]) {
+            return { healthy: false, reason: account.blockedModels[modelID] };
         }
         for (const scope of ['*', modelID]) {
             const quota = account.quota[scope];
@@ -342,7 +350,7 @@ export class FailoverPool {
         return healthy.length > 0 ? healthy : ordered;
     }
     /** Record a classified failure; returns undefined when the error is not account-failover. */
-    recordFailure(provider, _modelID, accountID, error) {
+    recordFailure(provider, modelID, accountID, error) {
         const classification = classifyFailoverError(error);
         if (classification === undefined)
             return undefined;
@@ -361,6 +369,11 @@ export class FailoverPool {
             delete account.cooldownUntil;
             delete account.cooldownReason;
             this.log(`disabled account ${accountID}: ${classification.reason}`);
+        }
+        else if (classification.kind === 'model-block') {
+            account.blockedModels ??= {};
+            account.blockedModels[modelID.length > 0 ? modelID : '*'] = classification.reason;
+            this.log(`blocked model ${modelID || '*'} on account ${accountID}: ${classification.reason}`);
         }
         else if (classification.kind === 'quota') {
             account.quota['*'] = {

@@ -1,5 +1,5 @@
 {
-  "name": "dsh-multi-commandcode-provider",
+  "name": "commandcode-fleet-dsh",
   "version": "0.1.0",
   "description": "Multi-account Command Code Go provider for DeepSeek Harness (DSH) with sticky automatic failover",
   "type": "module",
@@ -37,7 +37,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider.git",
+    "url": "git+https://github.com/hongkongkiwi-ai-lab/commandcode-fleet.git",
     "directory": "packages/dsh"
   },
   "dependencies": {
@@ -87,9 +87,9 @@
     "@types/node": "^22.20.1",
     "typescript": "^5.9.3"
   },
-  "homepage": "https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/tree/main/packages/dsh",
+  "homepage": "https://github.com/hongkongkiwi-ai-lab/commandcode-fleet/tree/main/packages/dsh",
   "bugs": {
-    "url": "https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/issues"
+    "url": "https://github.com/hongkongkiwi-ai-lab/commandcode-fleet/issues"
   },
   "publishConfig": {
     "access": "public"

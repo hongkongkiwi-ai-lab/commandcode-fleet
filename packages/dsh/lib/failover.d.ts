@@ -7,7 +7,7 @@
  * and disabled state persist in a small JSON file so a restart does not forget
  * an exhausted account.
  *
- * @module multi-commandcode-provider/failover
+ * @module commandcode-fleet/failover
  */
 import type { CommandCodeGoConnectionOptions } from './adapter.js';
 /** One selectable account for a pooled provider route. */
@@ -18,7 +18,7 @@ export interface FailoverAccount {
 }
 /** What a failure means for the account that produced it. */
 export interface FailoverClassification {
-    kind: 'disable' | 'quota' | 'cooldown';
+    kind: 'disable' | 'model-block' | 'quota' | 'cooldown';
     reason: string;
     until?: number;
     message: string;
@@ -46,6 +46,6 @@ export declare class FailoverPool {
     /** Healthy accounts in sticky-drain order (current first, then wrap). */
     order(provider: string, modelID: string, accounts: readonly FailoverAccount[]): readonly FailoverAccount[];
     /** Record a classified failure; returns undefined when the error is not account-failover. */
-    recordFailure(provider: string, _modelID: string, accountID: string, error: unknown): FailoverClassification | undefined;
+    recordFailure(provider: string, modelID: string, accountID: string, error: unknown): FailoverClassification | undefined;
     recordSuccess(provider: string, accountID: string): void;
 }

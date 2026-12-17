@@ -1,0 +1,17 @@
+services:
+  commandcode-fleet:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: commandcode-fleet:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:8788:8788"
+    environment:
+      COMMANDCODE_API_KEY: ${COMMANDCODE_API_KEY:?set COMMANDCODE_API_KEY}
+      COMMANDCODE_API_KEY_2: ${COMMANDCODE_API_KEY_2:-}
+      COMMANDCODE_FLEET_CLIENT_TOKEN: ${COMMANDCODE_FLEET_CLIENT_TOKEN:-}
+    volumes:
+      - ${HOME}/.config/commandcode-fleet:/root/.config/commandcode-fleet:ro
+      - ${HOME}/.cache/commandcode-fleet:/root/.cache/commandcode-fleet

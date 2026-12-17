@@ -36,4 +36,9 @@ test('resolvePoolConnection picks pooled display defaults and explicit overrides
   )
   assert.equal(named.displayName, 'My Pool')
   assert.equal(named.http1, true)
+
+  const proxied = resolvePoolConnection({ proxyUrl: 'http://127.0.0.1:8788/' }, [])
+  assert.equal(proxied.baseURL, 'http://127.0.0.1:8788')
+  const proxiedAccounts = resolveAccounts({ proxyUrl: 'http://127.0.0.1:8788/', accounts: { a: {} } }, [])
+  assert.equal(proxiedAccounts.get('a')?.baseURL, 'http://127.0.0.1:8788')
 })

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.hongkongkiwi.commandcode-fleet</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOUR_USER/.local/bin/commandcode-fleet</string>
+    <string>--config</string>
+    <string>/Users/YOUR_USER/.config/commandcode-fleet/proxy.json</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/commandcode-fleet.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/commandcode-fleet.error.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>COMMANDCODE_API_KEY</key>
+    <string>REPLACE_WITH_KEY</string>
+    <key>COMMANDCODE_API_KEY_2</key>
+    <string>REPLACE_WITH_SECOND_KEY</string>
+  </dict>
+</dict>
+</plist>

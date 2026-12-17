@@ -3,7 +3,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// One Command Code account the proxy can rotate through.
 #[derive(Clone)]
@@ -11,6 +11,8 @@ pub struct Account {
     pub id: String,
     pub label: String,
     pub api_key: String,
+    /// Optional allowlist of model IDs this account may serve; empty = all.
+    pub models: Vec<String>,
 }
 
 impl std::fmt::Debug for Account {
@@ -23,12 +25,130 @@ impl std::fmt::Debug for Account {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_false() -> bool {
+    false
+}
+
+/// Feature switches. Every endpoint group and optional subsystem can be
+/// disabled from config, environment or CLI.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Features {
+    /// Anthropic-compatible `POST /v1/messages`.
+    #[serde(default = "default_true")]
+    pub anthropic: bool,
+    /// OpenAI-compatible `/v1/chat/completions`, `/v1/responses`, `/v1/models`.
+    #[serde(default = "default_true")]
+    pub openai: bool,
+    /// Gemini-compatible `/v1beta/models/...:generateContent`.
+    #[serde(default = "default_true")]
+    pub gemini: bool,
+    /// Ollama-compatible `/api/chat`, `/api/generate`, `/api/tags`.
+    #[serde(default = "default_true")]
+    pub ollama: bool,
+    /// Native Command Code passthrough listener.
+    #[serde(default = "default_true")]
+    pub native: bool,
+    /// Per-account usage ledger and `GET /usage`.
+    #[serde(default = "default_true")]
+    pub usage: bool,
+    /// Optional background polling of `/v1/usage/summary` per account.
+    #[serde(default = "default_false", alias = "usagePoll")]
+    pub usage_poll: bool,
+}
+
+impl Default for Features {
+    fn default() -> Self {
+        Features {
+            anthropic: true,
+            openai: true,
+            gemini: true,
+            ollama: true,
+            native: true,
+            usage: true,
+            usage_poll: false,
+        }
+    }
+}
+
+impl Features {
+    pub fn none() -> Self {
+        Features {
+            anthropic: false,
+            openai: false,
+            gemini: false,
+            ollama: false,
+            native: false,
+            usage: false,
+            usage_poll: false,
+        }
+    }
+
+    pub fn set(&mut self, name: &str, enabled: bool) -> Result<(), String> {
+        let normalized = name.trim().to_ascii_lowercase().replace('-', "_");
+        match normalized.as_str() {
+            "anthropic" => self.anthropic = enabled,
+            "openai" => self.openai = enabled,
+            "gemini" => self.gemini = enabled,
+            "ollama" => self.ollama = enabled,
+            "native" => self.native = enabled,
+            "usage" => self.usage = enabled,
+            "usage_poll" | "poll" => self.usage_poll = enabled,
+            "all" => {
+                self.anthropic = enabled;
+                self.openai = enabled;
+                self.gemini = enabled;
+                self.ollama = enabled;
+                self.native = enabled;
+                self.usage = enabled;
+                self.usage_poll = enabled;
+            }
+            other => {
+                return Err(format!(
+                "unknown feature: {other} (valid: anthropic, openai, gemini, ollama, native, usage, usage_poll, all)"
+            ))
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
 pub struct Config {
     pub base_url: String,
     pub host: String,
     pub port: u16,
     pub http1: bool,
     pub accounts: Vec<Account>,
+    pub features: Features,
+    pub native_host: String,
+    pub native_port: u16,
+    pub usage_poll_interval_secs: u64,
+    /// Client model id → upstream Command Code model id for protocol endpoints.
+    pub model_map: HashMap<String, String>,
+    /// Optional token required on proxy endpoints (health and dashboard stay open).
+    pub client_token: Option<String>,
+    /// Log native passthrough route policy decisions.
+    pub native_audit: bool,
+    /// Append per-request usage events beside the state file (`events.jsonl`).
+    pub events_log: bool,
+    /// Upstream read/stream idle timeout in seconds (0 disables).
+    pub stream_idle_timeout_secs: u64,
+    /// Optional per-model pricing in USD per million tokens for cost estimates.
+    pub pricing: HashMap<String, ModelPrice>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ModelPrice {
+    #[serde(default, alias = "inputPerMillion")]
+    pub input_per_million: f64,
+    #[serde(default, alias = "outputPerMillion")]
+    pub output_per_million: f64,
+    #[serde(default, alias = "cacheReadPerMillion")]
+    pub cache_read_per_million: Option<f64>,
 }
 
 impl Config {
@@ -40,11 +160,31 @@ impl Config {
         self.accounts.iter().map(|account| account.id.clone()).collect()
     }
 
+    pub fn account_ids_for_model(&self, model: &str) -> Vec<String> {
+        self.accounts
+            .iter()
+            .filter(|account| {
+                model.is_empty()
+                    || account.models.is_empty()
+                    || account.models.iter().any(|entry| entry == "*" || entry == model)
+            })
+            .map(|account| account.id.clone())
+            .collect()
+    }
+
     pub fn account_map(&self) -> HashMap<String, Account> {
         self.accounts
             .iter()
             .map(|account| (account.id.clone(), account.clone()))
             .collect()
+    }
+
+    pub fn set_feature(&mut self, name: &str, enabled: bool) -> Result<(), String> {
+        self.features.set(name, enabled)
+    }
+
+    pub fn map_model<'a>(&'a self, model: &'a str) -> &'a str {
+        self.model_map.get(model).map(String::as_str).unwrap_or(model)
     }
 }
 
@@ -60,6 +200,28 @@ struct FileConfig {
     http1: Option<bool>,
     #[serde(default)]
     accounts: Vec<AccountConfig>,
+    #[serde(default)]
+    features: Option<Features>,
+    #[serde(default, alias = "nativeHost")]
+    native_host: Option<String>,
+    #[serde(default, alias = "nativePort")]
+    native_port: Option<u16>,
+    #[serde(default, alias = "usagePollIntervalSecs")]
+    usage_poll_interval_secs: Option<u64>,
+    #[serde(default, alias = "modelMap")]
+    model_map: HashMap<String, String>,
+    #[serde(default, alias = "clientToken")]
+    client_token: Option<String>,
+    #[serde(default, alias = "clientTokenEnv")]
+    client_token_env: Option<String>,
+    #[serde(default, alias = "nativeAudit")]
+    native_audit: Option<bool>,
+    #[serde(default, alias = "eventsLog")]
+    events_log: Option<bool>,
+    #[serde(default, alias = "streamIdleTimeoutSecs")]
+    stream_idle_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pricing: HashMap<String, ModelPrice>,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +233,10 @@ struct AccountConfig {
     api_key: Option<String>,
     #[serde(default, alias = "apiKeyEnv")]
     api_key_env: Option<String>,
+    #[serde(default, alias = "apiKeyFile")]
+    api_key_file: Option<String>,
+    #[serde(default)]
+    models: Vec<String>,
 }
 
 pub fn home_dir() -> PathBuf {
@@ -80,7 +246,7 @@ pub fn home_dir() -> PathBuf {
 }
 
 pub fn cache_root() -> PathBuf {
-    if let Ok(dir) = env::var("MULTI_COMMANDCODE_STATE_DIR") {
+    if let Ok(dir) = env::var("COMMANDCODE_FLEET_STATE_DIR") {
         if !dir.trim().is_empty() {
             return PathBuf::from(dir);
         }
@@ -88,7 +254,7 @@ pub fn cache_root() -> PathBuf {
     let base = env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir().join(".cache"));
-    base.join("multi-commandcode-provider")
+    base.join("commandcode-fleet")
 }
 
 pub fn default_state_path() -> PathBuf {
@@ -99,7 +265,45 @@ pub fn default_config_path() -> PathBuf {
     let base = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir().join(".config"));
-    base.join("multi-commandcode-provider").join("proxy.json")
+    base.join("commandcode-fleet").join("proxy.json")
+}
+
+fn cli_account_from_auth_file() -> Option<Account> {
+    let path = home_dir().join(".commandcode").join("auth.json");
+    let raw = fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    fn find_key(value: &serde_json::Value, depth: usize) -> Option<String> {
+        if depth > 4 {
+            return None;
+        }
+        match value {
+            serde_json::Value::Object(map) => {
+                for field in ["apiKey", "api_key", "key", "token", "accessToken", "access_token"] {
+                    if let Some(text) = map.get(field).and_then(serde_json::Value::as_str) {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() && trimmed.is_ascii() {
+                            return Some(trimmed.to_string());
+                        }
+                    }
+                }
+                if let Some(provider) = map.get("commandcode").or_else(|| map.get("commandCode")) {
+                    if let Some(found) = find_key(provider, depth + 1) {
+                        return Some(found);
+                    }
+                }
+                map.values().find_map(|child| find_key(child, depth + 1))
+            }
+            serde_json::Value::Array(items) => items.iter().find_map(|child| find_key(child, depth + 1)),
+            _ => None,
+        }
+    }
+    let key = find_key(&value, 0)?;
+    Some(Account {
+        id: "commandcode-cli".to_string(),
+        label: "Command Code CLI".to_string(),
+        api_key: key,
+        models: Vec::new(),
+    })
 }
 
 fn env_accounts() -> Vec<AccountConfig> {
@@ -114,6 +318,8 @@ fn env_accounts() -> Vec<AccountConfig> {
                 label: Some(format!("Command Code {}", index + 1)),
                 api_key: Some(key.to_string()),
                 api_key_env: None,
+                api_key_file: None,
+                models: Vec::new(),
             })
             .collect();
         if !entries.is_empty() {
@@ -127,6 +333,8 @@ fn env_accounts() -> Vec<AccountConfig> {
                 label: Some("Command Code".to_string()),
                 api_key: Some(key),
                 api_key_env: None,
+                api_key_file: None,
+                models: Vec::new(),
             }];
         }
     }
@@ -154,6 +362,19 @@ impl Config {
         for entry in file.accounts {
             let key = if let Some(value) = entry.api_key {
                 value
+            } else if let Some(path) = entry.api_key_file.as_deref() {
+                let expanded = if let Some(rest) = path.strip_prefix("~/") {
+                    home_dir().join(rest)
+                } else {
+                    PathBuf::from(path)
+                };
+                fs::read_to_string(&expanded).map_err(|error| {
+                    format!(
+                        "account {}: failed to read apiKeyFile {}: {error}",
+                        entry.id,
+                        expanded.display()
+                    )
+                })?
             } else {
                 let env_name = entry
                     .api_key_env
@@ -173,7 +394,13 @@ impl Config {
                 id: entry.id.clone(),
                 label: entry.label.unwrap_or_else(|| entry.id.clone()),
                 api_key: key,
+                models: entry.models,
             });
+        }
+        if accounts.is_empty() {
+            if let Some(cli_account) = cli_account_from_auth_file() {
+                accounts.push(cli_account);
+            }
         }
         if accounts.is_empty() {
             return Err(format!(
@@ -188,16 +415,81 @@ impl Config {
             }
         }
 
-        let host = env::var("MULTI_COMMANDCODE_PROXY_HOST")
+        let host = env::var("COMMANDCODE_FLEET_PROXY_HOST")
             .ok()
             .filter(|value| !value.trim().is_empty())
             .or(file.host)
             .unwrap_or_else(|| "127.0.0.1".to_string());
-        let port = env::var("MULTI_COMMANDCODE_PROXY_PORT")
+        let port = env::var("COMMANDCODE_FLEET_PROXY_PORT")
             .ok()
             .and_then(|value| value.parse::<u16>().ok())
             .or(file.port)
             .unwrap_or(8787);
+
+        let native_host = env::var("COMMANDCODE_FLEET_NATIVE_HOST")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or(file.native_host)
+            .unwrap_or_else(|| host.clone());
+        let native_port = env::var("COMMANDCODE_FLEET_NATIVE_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .or(file.native_port)
+            .unwrap_or(8788);
+        let usage_poll_interval_secs = env::var("COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .or(file.usage_poll_interval_secs)
+            .unwrap_or(300);
+
+        let mut features = file.features.unwrap_or_default();
+        if let Ok(raw) = env::var("COMMANDCODE_FLEET_FEATURES") {
+            if !raw.trim().is_empty() {
+                let mut enabled = Features::none();
+                for name in raw.split(',') {
+                    if name.trim().is_empty() {
+                        continue;
+                    }
+                    enabled.set(name, true)?;
+                }
+                features = enabled;
+            }
+        }
+        let client_token = match file.client_token {
+            Some(value) if !value.trim().is_empty() => Some(value.trim().to_string()),
+            _ => {
+                let env_name = file
+                    .client_token_env
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| "COMMANDCODE_FLEET_CLIENT_TOKEN".to_string());
+                env::var(&env_name)
+                    .ok()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+            }
+        };
+        let native_audit = env::var("COMMANDCODE_FLEET_NATIVE_AUDIT")
+            .ok()
+            .map(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+            .or(file.native_audit)
+            .unwrap_or(false);
+        let events_log = env::var("COMMANDCODE_FLEET_EVENTS_LOG")
+            .ok()
+            .map(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+            .or(file.events_log)
+            .unwrap_or(true);
+        let stream_idle_timeout_secs = env::var("COMMANDCODE_FLEET_STREAM_IDLE_TIMEOUT_SECS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .or(file.stream_idle_timeout_secs)
+            .unwrap_or(300);
+        let pricing = file.pricing;
+        let model_map = file
+            .model_map
+            .into_iter()
+            .map(|(from, to)| (from.trim().to_string(), to.trim().to_string()))
+            .filter(|(from, to)| !from.is_empty() && !to.is_empty())
+            .collect();
 
         Ok(Config {
             base_url: file
@@ -209,6 +501,70 @@ impl Config {
             port,
             http1: file.http1.unwrap_or(false),
             accounts,
+            features,
+            native_host,
+            native_port,
+            usage_poll_interval_secs,
+            model_map,
+            client_token,
+            native_audit,
+            events_log,
+            stream_idle_timeout_secs,
+            pricing,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn features_default_and_toggle() {
+        let mut features = Features::default();
+        assert!(features.openai);
+        assert!(!features.usage_poll);
+        features.set("openai", false).unwrap();
+        assert!(!features.openai);
+        features.set("all", false).unwrap();
+        assert_eq!(features, Features::none());
+        features.set("gemini", true).unwrap();
+        assert!(features.gemini);
+        assert!(features.set("bogus", true).is_err());
+    }
+
+    #[test]
+    fn loads_features_model_map_and_client_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proxy.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "base_url": "http://upstream.test",
+                "native_port": 9999,
+                "features": {"anthropic": false, "usage": true},
+                "model_map": {"client-model": "upstream-model"},
+                "client_token": "secret",
+                "native_audit": true,
+                "stream_idle_timeout_secs": 45,
+                "pricing": {"upstream-model": {"input_per_million": 1.5, "output_per_million": 4.0}},
+                "accounts": [{"id": "main", "apiKey": "key", "models": ["upstream-model"]}]
+            }"#,
+        )
+        .unwrap();
+        let config = Config::load(Some(&path)).unwrap();
+        assert_eq!(config.base_url, "http://upstream.test");
+        assert_eq!(config.native_port, 9999);
+        assert!(!config.features.anthropic);
+        assert!(config.features.usage);
+        assert_eq!(config.map_model("client-model"), "upstream-model");
+        assert_eq!(config.map_model("other"), "other");
+        assert_eq!(config.client_token.as_deref(), Some("secret"));
+        assert!(config.native_audit);
+        assert!(config.events_log);
+        assert_eq!(config.stream_idle_timeout_secs, 45);
+        assert_eq!(config.pricing["upstream-model"].input_per_million, 1.5);
+        assert_eq!(config.account_ids_for_model("upstream-model"), vec!["main"]);
+        assert!(config.account_ids_for_model("other-model").is_empty());
     }
 }

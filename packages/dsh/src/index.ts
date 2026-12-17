@@ -136,6 +136,13 @@ export interface Config {
   provider?: string
   /** Display name for the pooled provider; defaults to `Command Code` (pooled) or `Command Code Go` (single/legacy). */
   displayName?: string
+  /**
+   * Optional proxy base URL (for example `http://127.0.0.1:8788`, the native
+   * listener). When set, the provider sends `/alpha/generate` and catalog
+   * traffic to that proxy with a placeholder key and disables local failover;
+   * the proxy owns account rotation and usage accounting.
+   */
+  proxyUrl?: string
 }
 
 export const AccountProfile: z<AccountProfile> = z.object({
@@ -166,6 +173,7 @@ export const Config = z.object({
   failover: z.boolean().default(true).volatile(),
   provider: z.string().default(DEFAULT_PROVIDER).volatile(),
   displayName: z.string().default('').volatile(),
+  proxyUrl: z.string().default('').volatile(),
 })
 
 /**
@@ -193,7 +201,13 @@ function liveConfig(config: LiveConfig): Config {
     failover: config.failover.get(),
     provider: config.provider.get(),
     displayName: config.displayName.get(),
+    proxyUrl: config.proxyUrl.get(),
   }) as Config
+}
+
+function proxyUrlOf(config: Config): string | undefined {
+  const value = config.proxyUrl?.trim()
+  return value !== undefined && value.length > 0 ? value.replace(/\/+$/, '') : undefined
 }
 
 /** Resolved connection facts per provider route, keyed by route id. */
@@ -232,6 +246,7 @@ export function resolveAccounts(config: Config, scanned: readonly CommandCodeGoM
   const declared = Object.entries(config.accounts ?? {})
   const routes: readonly (readonly [string, AccountProfile | undefined])[] =
     declared.length === 0 ? [[DEFAULT_PROVIDER, undefined]] : declared
+  const proxy = proxyUrlOf(config)
   return new Map(
     routes.map(([key, profile]) => [
       key,
@@ -240,7 +255,7 @@ export function resolveAccounts(config: Config, scanned: readonly CommandCodeGoM
         // account falls back to its own key, like the official pi-ai adapter.
         displayName: profile?.displayName ?? (profile === undefined ? DEFAULT_DISPLAY_NAME : key),
         apiKeyEnv: credentialRef(profile?.apiKeyEnv ?? config.apiKeyEnv ?? DEFAULT_API_KEY_ENV),
-        baseURL: profile?.baseURL ?? config.baseURL ?? DEFAULT_BASE_URL,
+        baseURL: proxy ?? profile?.baseURL ?? config.baseURL ?? DEFAULT_BASE_URL,
         maxTokens: profile?.maxTokens ?? config.maxTokens ?? DEFAULT_MAX_TOKENS,
         defaultContextWindow: profile?.defaultContextWindow ?? config.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
         maxRequestImageBytes:
@@ -281,7 +296,7 @@ export function resolvePoolConnection(
           ? DEFAULT_FAILOVER_DISPLAY_NAME
           : DEFAULT_DISPLAY_NAME,
     apiKeyEnv: credentialRef(config.apiKeyEnv ?? DEFAULT_API_KEY_ENV),
-    baseURL: config.baseURL ?? DEFAULT_BASE_URL,
+    baseURL: proxyUrlOf(config) ?? config.baseURL ?? DEFAULT_BASE_URL,
     maxTokens: config.maxTokens ?? DEFAULT_MAX_TOKENS,
     defaultContextWindow: config.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
     maxRequestImageBytes: config.maxRequestImageBytes ?? DEFAULT_MAX_REQUEST_IMAGE_BYTES,
@@ -317,6 +332,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
   }
 
   const resolveApiKeyForAccount = async (account: CommandCodeGoConnectionOptions, label: string): Promise<string> => {
+    if (proxyUrlOf(liveConfig(config)) !== undefined) return 'proxy'
     const ref = account.apiKeyEnv
     const credentials = ctx.get('credentials')
     if (credentials !== undefined) {
@@ -336,6 +352,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
   }
 
   const resolveApiKey = async (provider: string): Promise<string> => {
+    if (proxyUrlOf(liveConfig(config)) !== undefined) return 'proxy'
     const account = accounts().get(provider)
     if (account === undefined) {
       throw new LlmError(`commandcode-go-provider: provider route "${provider}" has no account`, 'INVALID_ADAPTER')
@@ -344,7 +361,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
   }
 
   const pool = new FailoverPool({
-    log: (message) => ctx.logger.warn('[multi-commandcode-provider] %s', message),
+    log: (message) => ctx.logger.warn('[commandcode-fleet] %s', message),
   })
 
   const accountFor = (provider: string): CommandCodeGoConnectionOptions => {
@@ -364,6 +381,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     resolveApiKey,
     failover: (provider, model) => {
       const raw = liveConfig(config)
+      if (proxyUrlOf(raw) !== undefined) return undefined
       if (!failoverMode(raw) || provider !== pooledProviderID(raw)) return undefined
       const views = [...accounts().entries()].map(([id, connection]) => ({
         id,
@@ -491,7 +509,8 @@ export function apply(ctx: Context, config: LiveConfig): void {
     // plan each model belongs to, which modalities it takes, and which
     // reasoning efforts it accepts. Without it there is no honest Go filter, so
     // a failed scan keeps the previous catalog instead of guessing.
-    const next = await fetchGoModels()
+    const proxy = proxyUrlOf(liveConfig(config))
+    const next = proxy ? await fetchGoModels(`${proxy}/provider/v1/models?view=client`) : await fetchGoModels()
     if (next.length === 0) {
       throw new Error('no Go models found; keeping the previous catalog')
     }

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 const COMMANDCODE_PROVIDER_ID = "commandcode"
 const DEFAULT_PROVIDERS = ["commandcode", "deepseek"]
 let providerIds = new Set(
-  (process.env.MULTI_COMMANDCODE_PROVIDERS ?? DEFAULT_PROVIDERS.join(","))
+  (process.env.COMMANDCODE_FLEET_PROVIDERS ?? DEFAULT_PROVIDERS.join(","))
     .split(",")
     .map((value) => value.trim())
     .filter(Boolean),
@@ -20,12 +20,143 @@ function normalizeProviderList(value) {
 function configuredProviders(ctx) {
   const fromOptions = normalizeProviderList(ctx?.options?.providers)
   if (fromOptions.length > 0) return fromOptions
-  const fromEnv = normalizeProviderList(process.env.MULTI_COMMANDCODE_PROVIDERS)
+  const fromEnv = normalizeProviderList(process.env.COMMANDCODE_FLEET_PROVIDERS)
   if (fromEnv.length > 0) return fromEnv
   return DEFAULT_PROVIDERS
 }
+
+function configuredProxyUrl(ctx) {
+  const fromOptions = typeof ctx?.options?.proxyUrl === "string" ? ctx.options.proxyUrl.trim() : ""
+  const fromEnv =
+    typeof process.env.COMMANDCODE_FLEET_PROXY_URL === "string" ? process.env.COMMANDCODE_FLEET_PROXY_URL.trim() : ""
+  const value = fromOptions || fromEnv
+  return value.length > 0 ? value.replace(/\/+$/, "") : ""
+}
+
+function configuredProxyToken(ctx) {
+  const fromOptions = typeof ctx?.options?.proxyToken === "string" ? ctx.options.proxyToken.trim() : ""
+  const fromEnv =
+    typeof process.env.COMMANDCODE_FLEET_CLIENT_TOKEN === "string"
+      ? process.env.COMMANDCODE_FLEET_CLIENT_TOKEN.trim()
+      : typeof process.env.COMMANDCODE_FLEET_PROXY_TOKEN === "string"
+        ? process.env.COMMANDCODE_FLEET_PROXY_TOKEN.trim()
+        : ""
+  return fromOptions || fromEnv
+}
+
+function rewriteRequestUrl(request, baseUrl) {
+  if (!isRecord(request)) return false
+  const raw = typeof request.url === "string" ? request.url : request.url?.toString?.()
+  if (typeof raw !== "string" || raw.length === 0) return false
+  try {
+    const original = new URL(raw)
+    const target = new URL(baseUrl)
+    const prefix = target.pathname.replace(/\/+$/, "")
+    request.url = `${target.origin}${prefix}${original.pathname}${original.search}`
+    return true
+  } catch {
+    return false
+  }
+}
+
+function applyProxyAuth(headers, token) {
+  if (!isRecord(headers)) return
+  headers.authorization = `Bearer ${token}`
+  delete headers.Authorization
+  for (const name of ["x-api-key", "api-key", "x-goog-api-key", "anthropic-api-key", "x-stainless-api-key"]) {
+    delete headers[name]
+  }
+}
+
+function configuredFleetProtocolUrl(ctx) {
+  const fromOptions = typeof ctx?.options?.protocolUrl === "string" ? ctx.options.protocolUrl.trim() : ""
+  const fromEnv =
+    typeof process.env.COMMANDCODE_FLEET_PROTOCOL_URL === "string"
+      ? process.env.COMMANDCODE_FLEET_PROTOCOL_URL.trim()
+      : ""
+  const explicit = fromOptions || fromEnv
+  if (explicit) return explicit.replace(/\/+$/, "")
+  const native = configuredProxyUrl(ctx)
+  if (native) {
+    try {
+      const url = new URL(native)
+      if (url.port === "8788" || url.port === "") url.port = "8787"
+      return `${url.protocol}//${url.host}`
+    } catch {}
+  }
+  return "http://127.0.0.1:8787"
+}
+
+let proxyUrl = ""
+let proxyToken = ""
+let fleetProtocolUrl = "http://127.0.0.1:8787"
+
+function extractUsageFromResponse(response) {
+  const candidates = []
+  const body = response?.body
+  if (isRecord(body)) candidates.push(body)
+  if (typeof body === "string") {
+    try {
+      candidates.push(JSON.parse(body))
+    } catch {
+      for (const line of body.split(/\r?\n/)) {
+        const trimmed = line.trim()
+        const payload = trimmed.startsWith("data:") ? trimmed.slice(5).trim() : trimmed
+        if (!payload || payload === "[DONE]") continue
+        try {
+          candidates.push(JSON.parse(payload))
+        } catch {}
+      }
+    }
+  }
+  if (candidates.length === 0) return undefined
+  const totals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, reasoningTokens: 0 }
+  let seen = false
+  const asNumber = (value) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined)
+  const field = (object, keys) => {
+    for (const key of keys) {
+      const value = asNumber(object[key])
+      if (value !== undefined) return value
+    }
+    return undefined
+  }
+  const visit = (value, depth) => {
+    if (depth > 6 || !isRecord(value)) return
+    const input = field(value, ["input_tokens", "prompt_tokens", "inputTokens", "promptTokenCount"])
+    const output = field(value, ["output_tokens", "completion_tokens", "outputTokens", "candidatesTokenCount"])
+    const cache =
+      field(value, ["cache_read_input_tokens", "cache_read_tokens", "cached_tokens", "cachedContentTokenCount"]) ??
+      (isRecord(value.inputTokenDetails) ? field(value.inputTokenDetails, ["cacheReadTokens"]) : undefined)
+    const reasoning =
+      field(value, ["reasoning_tokens", "reasoningTokens", "thoughtsTokenCount"]) ??
+      (isRecord(value.outputTokenDetails) ? field(value.outputTokenDetails, ["reasoningTokens"]) : undefined)
+    if (input !== undefined || output !== undefined || cache !== undefined || reasoning !== undefined) {
+      seen = true
+      if (input !== undefined) totals.inputTokens = Math.max(totals.inputTokens, input)
+      if (output !== undefined) totals.outputTokens = Math.max(totals.outputTokens, output)
+      if (cache !== undefined) totals.cacheReadTokens = Math.max(totals.cacheReadTokens, cache)
+      if (reasoning !== undefined) totals.reasoningTokens = Math.max(totals.reasoningTokens, reasoning)
+    }
+    for (const entry of Object.values(value)) visit(entry, depth + 1)
+  }
+  for (const candidate of candidates) visit(candidate, 0)
+  return seen ? totals : undefined
+}
+
+async function fleetRequestJson(path, method = "GET") {
+  const headers = {}
+  if (proxyToken) headers["x-proxy-token"] = proxyToken
+  const response = await fetch(`${fleetProtocolUrl}${path}`, { method, headers })
+  const text = await response.text()
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${text.slice(0, 300)}`)
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
 const CACHE_ROOT = process.env.XDG_CACHE_HOME || join(homedir(), ".cache")
-const STATE_BASE = process.env.MULTI_COMMANDCODE_STATE_DIR || join(CACHE_ROOT, "multi-commandcode-provider", "opencode")
+const STATE_BASE = process.env.COMMANDCODE_FLEET_STATE_DIR || join(CACHE_ROOT, "commandcode-fleet", "opencode")
 const STATE_FILE = join(STATE_BASE, "state.json")
 const LEGACY_STATE_FILE = join(CACHE_ROOT, "opencode", "commandcode-failover-state.json")
 const HOUR = 60 * 60 * 1000
@@ -35,7 +166,7 @@ const FAILOVER_STATUS = new Set([401, 402, 403, 429, 500, 502, 503, 504, 529])
 
 function log(message) {
   try {
-    console.warn(`[multi-commandcode-provider] ${message}`)
+    console.warn(`[commandcode-fleet] ${message}`)
   } catch {}
 }
 
@@ -53,7 +184,7 @@ function normalizeState(raw) {
     if (isRecord(integrationValue.accounts)) {
       for (const [credentialID, accountValue] of Object.entries(integrationValue.accounts)) {
         if (!isRecord(accountValue)) continue
-        const account = { disabled: accountValue.disabled === true, quota: {} }
+        const account = { disabled: accountValue.disabled === true, quota: {}, blockedModels: {} }
         if (typeof accountValue.disabledReason === "string") account.disabledReason = accountValue.disabledReason
         if (typeof accountValue.disabledAt === "number") account.disabledAt = accountValue.disabledAt
         if (typeof accountValue.cooldownUntil === "number") account.cooldownUntil = accountValue.cooldownUntil
@@ -61,6 +192,22 @@ function normalizeState(raw) {
         if (typeof accountValue.lastStatus === "number") account.lastStatus = accountValue.lastStatus
         if (typeof accountValue.lastErrorType === "string") account.lastErrorType = accountValue.lastErrorType
         if (typeof accountValue.lastErrorMessage === "string") account.lastErrorMessage = accountValue.lastErrorMessage
+        if (isRecord(accountValue.blockedModels)) {
+          for (const [modelID, reason] of Object.entries(accountValue.blockedModels)) {
+            if (typeof reason === "string") account.blockedModels[modelID] = reason
+          }
+        }
+        if (isRecord(accountValue.usage)) {
+          const usage = accountValue.usage
+          account.usage = {
+            requests: typeof usage.requests === "number" ? usage.requests : 0,
+            inputTokens: typeof usage.inputTokens === "number" ? usage.inputTokens : 0,
+            outputTokens: typeof usage.outputTokens === "number" ? usage.outputTokens : 0,
+            cacheReadTokens: typeof usage.cacheReadTokens === "number" ? usage.cacheReadTokens : 0,
+            reasoningTokens: typeof usage.reasoningTokens === "number" ? usage.reasoningTokens : 0,
+            updatedAt: typeof usage.updatedAt === "number" ? usage.updatedAt : Date.now(),
+          }
+        }
         if (isRecord(accountValue.quota)) {
           for (const [scope, quotaValue] of Object.entries(accountValue.quota)) {
             if (!isRecord(quotaValue) || typeof quotaValue.until !== "number") continue
@@ -150,7 +297,7 @@ function ensureIntegration(state, integrationID) {
 
 function ensureAccount(state, integrationID, credentialID) {
   const integration = ensureIntegration(state, integrationID)
-  integration.accounts[credentialID] ??= { disabled: false, quota: {} }
+  integration.accounts[credentialID] ??= { disabled: false, quota: {}, blockedModels: {} }
   const account = integration.accounts[credentialID]
   account.quota ??= {}
   return account
@@ -161,6 +308,9 @@ function accountHealth(state, integrationID, credentialID, modelID, now = Date.n
   if (account.disabled) return { healthy: false, reason: "disabled" }
   if (account.cooldownUntil && account.cooldownUntil > now) {
     return { healthy: false, reason: account.cooldownReason || "cooldown" }
+  }
+  if (modelID && account.blockedModels?.[modelID]) {
+    return { healthy: false, reason: account.blockedModels[modelID] }
   }
   for (const scope of ["*", modelID]) {
     const quota = account.quota[scope]
@@ -345,6 +495,12 @@ async function onRequest(ctx, event) {
     pruneTrackers()
     const model = event?.model
     if (!model || !providerIds.has(model.providerID)) return
+    if (proxyUrl) {
+      if (model.providerID !== COMMANDCODE_PROVIDER_ID) return
+      rewriteRequestUrl(event.request, proxyUrl)
+      applyProxyAuth(event.request?.headers, proxyToken || "proxy")
+      return
+    }
     const integrationID = await resolveIntegrationID(ctx, model.providerID)
     const selected = await selectWithKey(ctx, integrationID, model.id)
     if (!selected) return
@@ -387,6 +543,27 @@ function onResponse(event) {
     if (typeof status !== "number") return
     if (status >= 200 && status < 300) {
       lastFailureBySessionModel.delete(key)
+      const usage = extractUsageFromResponse(event.response)
+      if (usage) {
+        const state = getState()
+        const account = ensureAccount(state, attempt.integrationID, attempt.credentialID)
+        const current = account.usage ?? {
+          requests: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          reasoningTokens: 0,
+          updatedAt: Date.now(),
+        }
+        current.requests += 1
+        current.inputTokens += usage.inputTokens
+        current.outputTokens += usage.outputTokens
+        current.cacheReadTokens += usage.cacheReadTokens
+        current.reasoningTokens += usage.reasoningTokens
+        current.updatedAt = Date.now()
+        account.usage = current
+        persist()
+      }
       return
     }
     if (FAILOVER_STATUS.has(status)) {
@@ -557,6 +734,10 @@ function classifyError(error, now = Date.now()) {
     return { kind: "quota", reason: window, until, message }
   }
 
+  if (/model_not_in_plan|model not in plan/i.test(text)) {
+    return { kind: "model-block", reason: "model-not-in-plan", message }
+  }
+
   if (type === "provider.auth" || status === 401 || status === 403) {
     return { kind: "disable", reason: type === "provider.auth" ? "permission" : `http-${status}`, message }
   }
@@ -576,6 +757,7 @@ function classifyError(error, now = Date.now()) {
 
 async function onRetry(ctx, event) {
   try {
+    if (proxyUrl) return
     pruneTrackers()
     const model = event?.model
     if (!model || !providerIds.has(model.providerID)) return
@@ -611,6 +793,10 @@ async function onRetry(ctx, event) {
       delete account.cooldownUntil
       delete account.cooldownReason
       log(`disabled ${attempt.label} (${classification.reason})`)
+    } else if (classification.kind === "model-block") {
+      account.blockedModels ??= {}
+      account.blockedModels[attempt.modelID] = classification.reason
+      log(`blocked model=${attempt.modelID} on ${attempt.label} (${classification.reason})`)
     } else if (classification.kind === "quota") {
       account.quota["*"] = {
         until: classification.until,
@@ -649,7 +835,7 @@ async function onRetry(ctx, event) {
 function formatState(state, integrationID, accounts, activeID) {
   const integration = ensureIntegration(state, integrationID)
   const now = Date.now()
-  const lines = [`multi-commandcode-provider (${integrationID}):`]
+  const lines = [`commandcode-fleet (${integrationID}):`]
   if (accounts.length === 0) {
     lines.push(`  no saved commandcode API-key accounts`)
     return lines.join("\n")
@@ -663,6 +849,9 @@ function formatState(state, integrationID, accounts, activeID) {
     if (accountState.disabled)
       flags.push(`disabled${accountState.disabledReason ? `:${accountState.disabledReason}` : ""}`)
     if (!health.healthy && !accountState.disabled) flags.push(health.reason)
+    if (accountState.blockedModels && Object.keys(accountState.blockedModels).length > 0) {
+      flags.push(`blocked-models:${Object.keys(accountState.blockedModels).join(",")}`)
+    }
     const quotas = []
     for (const [scope, quota] of Object.entries(accountState.quota)) {
       if (quota.until > now) quotas.push(`${scope}:${quota.reason} until ${new Date(quota.until).toISOString()}`)
@@ -679,6 +868,12 @@ function formatState(state, integrationID, accounts, activeID) {
     lines.push(
       `  ${account.label} (${account.id}) [${flags.join(", ") || "healthy"}]${quotas.length ? ` ${quotas.join("; ")}` : ""}${last}`,
     )
+    if (accountState.usage && accountState.usage.requests > 0) {
+      const usage = accountState.usage
+      lines.push(
+        `    usage: requests=${usage.requests} input=${usage.inputTokens} output=${usage.outputTokens} cache_read=${usage.cacheReadTokens} reasoning=${usage.reasoningTokens}`,
+      )
+    }
   }
   return lines.join("\n")
 }
@@ -689,11 +884,14 @@ async function registerTool(ctx) {
     editor.add({
       name: "commandcode_failover",
       description:
-        "Inspect or manage sticky multi-account failover (status, use, enable, disable, reset) for a provider.",
+        "Inspect or manage sticky multi-account failover (status, use, enable, disable, reset, usage, health, dashboard) for a provider.",
       input: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["status", "use", "enable", "disable", "reset"] },
+          action: {
+            type: "string",
+            enum: ["status", "use", "enable", "disable", "reset", "usage", "health", "dashboard"],
+          },
           providerID: { type: "string" },
           credentialID: { type: "string" },
           label: { type: "string" },
@@ -705,6 +903,44 @@ async function registerTool(ctx) {
         try {
           const data = isRecord(input) ? input : {}
           const action = typeof data.action === "string" ? data.action : "status"
+          if (action === "usage") {
+            const report = await fleetRequestJson("/usage")
+            return { content: JSON.stringify(report, null, 2) }
+          }
+          if (action === "health") {
+            const health = await fleetRequestJson("/healthz")
+            return { content: JSON.stringify(health, null, 2) }
+          }
+          if (action === "dashboard") {
+            const suffix = proxyToken ? `?token=${encodeURIComponent(proxyToken)}` : ""
+            return { content: `Fleet dashboard: ${fleetProtocolUrl}/${suffix}` }
+          }
+          if (proxyUrl) {
+            const accountsReport = await fleetRequestJson("/api/accounts")
+            const fleetAccounts = Array.isArray(accountsReport?.accounts) ? accountsReport.accounts : []
+            if (action === "status") return { content: JSON.stringify(accountsReport, null, 2) }
+            const findFleetAccount = () => {
+              const id = typeof data.credentialID === "string" ? data.credentialID : undefined
+              const label = typeof data.label === "string" ? data.label.trim().toLowerCase() : undefined
+              if (id) return fleetAccounts.find((account) => account.id === id || account.label === id)
+              if (label) {
+                return fleetAccounts.find((account) => String(account.label || account.id).toLowerCase() === label)
+              }
+              return undefined
+            }
+            if (action === "use" || action === "enable" || action === "disable") {
+              const account = findFleetAccount()
+              if (!account) return { content: "Provide credentialID or label from status." }
+              const result = await fleetRequestJson(`/api/accounts/${encodeURIComponent(account.id)}/${action}`, "POST")
+              return { content: JSON.stringify(result, null, 2) }
+            }
+            if (action === "reset") {
+              const account = findFleetAccount()
+              const path = account ? `/api/accounts/${encodeURIComponent(account.id)}/reset` : "/api/accounts/reset"
+              const result = await fleetRequestJson(path, "POST")
+              return { content: JSON.stringify(result, null, 2) }
+            }
+          }
           const providerID =
             typeof data.providerID === "string" && data.providerID.trim().length > 0
               ? data.providerID.trim()
@@ -746,6 +982,7 @@ async function registerTool(ctx) {
               delete accountState.cooldownUntil
               delete accountState.cooldownReason
               accountState.quota = {}
+              accountState.blockedModels = {}
             }
             persist()
             return { content: `${action}d ${account.label}\n${formatState(state, integrationID, accounts, activeID)}` }
@@ -765,13 +1002,14 @@ async function registerTool(ctx) {
               delete accountState.lastErrorType
               delete accountState.lastErrorMessage
               accountState.quota = {}
+              accountState.blockedModels = {}
             }
             persist()
             return {
               content: `${account ? `Reset ${account.label}` : "Reset all Command Code accounts"}\n${formatState(state, integrationID, accounts, activeID)}`,
             }
           }
-          return { content: "Actions: status, use, enable, disable, reset." }
+          return { content: "Actions: status, use, enable, disable, reset, usage, health, dashboard." }
         } catch (error) {
           return { content: `commandcode-failover error: ${error instanceof Error ? error.message : String(error)}` }
         }
@@ -781,12 +1019,16 @@ async function registerTool(ctx) {
 }
 
 export default {
-  id: "multi-commandcode-provider",
+  id: "commandcode-fleet",
   async server() {
     return {}
   },
   async setup(ctx) {
     providerIds = new Set(configuredProviders(ctx))
+    proxyUrl = configuredProxyUrl(ctx)
+    proxyToken = configuredProxyToken(ctx)
+    fleetProtocolUrl = configuredFleetProtocolUrl(ctx)
+    if (proxyUrl) log(`proxy mode enabled: ${proxyUrl}`)
     for (const providerID of providerIds) {
       try {
         await ctx.session.hook("http.request", (event) => onRequest(ctx, event), { providerID })
@@ -832,4 +1074,16 @@ export default {
   },
 }
 
-export { classifyError, configuredProviders, detectWindow, parseResetAt, parseRetryAfter }
+export {
+  applyProxyAuth,
+  classifyError,
+  configuredFleetProtocolUrl,
+  configuredProviders,
+  configuredProxyToken,
+  configuredProxyUrl,
+  detectWindow,
+  extractUsageFromResponse,
+  parseResetAt,
+  parseRetryAfter,
+  rewriteRequestUrl,
+}

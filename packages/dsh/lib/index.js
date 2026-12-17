@@ -69,6 +69,7 @@ export const Config = z.object({
     failover: z.boolean().default(true).volatile(),
     provider: z.string().default(DEFAULT_PROVIDER).volatile(),
     displayName: z.string().default('').volatile(),
+    proxyUrl: z.string().default('').volatile(),
 });
 /**
  * The committed configuration as plain mutable values, which is the {@link Config}
@@ -88,7 +89,12 @@ function liveConfig(config) {
         failover: config.failover.get(),
         provider: config.provider.get(),
         displayName: config.displayName.get(),
+        proxyUrl: config.proxyUrl.get(),
     });
+}
+function proxyUrlOf(config) {
+    const value = config.proxyUrl?.trim();
+    return value !== undefined && value.length > 0 ? value.replace(/\/+$/, '') : undefined;
 }
 function assertUsableApiKey(raw, ref) {
     const key = raw.trim();
@@ -115,6 +121,7 @@ function multiAccount(config) {
 export function resolveAccounts(config, scanned) {
     const declared = Object.entries(config.accounts ?? {});
     const routes = declared.length === 0 ? [[DEFAULT_PROVIDER, undefined]] : declared;
+    const proxy = proxyUrlOf(config);
     return new Map(routes.map(([key, profile]) => [
         key,
         {
@@ -122,7 +129,7 @@ export function resolveAccounts(config, scanned) {
             // account falls back to its own key, like the official pi-ai adapter.
             displayName: profile?.displayName ?? (profile === undefined ? DEFAULT_DISPLAY_NAME : key),
             apiKeyEnv: credentialRef(profile?.apiKeyEnv ?? config.apiKeyEnv ?? DEFAULT_API_KEY_ENV),
-            baseURL: profile?.baseURL ?? config.baseURL ?? DEFAULT_BASE_URL,
+            baseURL: proxy ?? profile?.baseURL ?? config.baseURL ?? DEFAULT_BASE_URL,
             maxTokens: profile?.maxTokens ?? config.maxTokens ?? DEFAULT_MAX_TOKENS,
             defaultContextWindow: profile?.defaultContextWindow ?? config.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
             maxRequestImageBytes: profile?.maxRequestImageBytes ?? config.maxRequestImageBytes ?? DEFAULT_MAX_REQUEST_IMAGE_BYTES,
@@ -151,7 +158,7 @@ export function resolvePoolConnection(config, scanned) {
                 ? DEFAULT_FAILOVER_DISPLAY_NAME
                 : DEFAULT_DISPLAY_NAME,
         apiKeyEnv: credentialRef(config.apiKeyEnv ?? DEFAULT_API_KEY_ENV),
-        baseURL: config.baseURL ?? DEFAULT_BASE_URL,
+        baseURL: proxyUrlOf(config) ?? config.baseURL ?? DEFAULT_BASE_URL,
         maxTokens: config.maxTokens ?? DEFAULT_MAX_TOKENS,
         defaultContextWindow: config.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
         maxRequestImageBytes: config.maxRequestImageBytes ?? DEFAULT_MAX_REQUEST_IMAGE_BYTES,
@@ -185,6 +192,8 @@ export function apply(ctx, config) {
         return next;
     };
     const resolveApiKeyForAccount = async (account, label) => {
+        if (proxyUrlOf(liveConfig(config)) !== undefined)
+            return 'proxy';
         const ref = account.apiKeyEnv;
         const credentials = ctx.get('credentials');
         if (credentials !== undefined) {
@@ -202,6 +211,8 @@ export function apply(ctx, config) {
             ` service (the web Models page writes it), or export ${ref} in the launching environment`, 'MISSING_CREDENTIAL');
     };
     const resolveApiKey = async (provider) => {
+        if (proxyUrlOf(liveConfig(config)) !== undefined)
+            return 'proxy';
         const account = accounts().get(provider);
         if (account === undefined) {
             throw new LlmError(`commandcode-go-provider: provider route "${provider}" has no account`, 'INVALID_ADAPTER');
@@ -209,7 +220,7 @@ export function apply(ctx, config) {
         return resolveApiKeyForAccount(account, provider);
     };
     const pool = new FailoverPool({
-        log: (message) => ctx.logger.warn('[multi-commandcode-provider] %s', message),
+        log: (message) => ctx.logger.warn('[commandcode-fleet] %s', message),
     });
     const accountFor = (provider) => {
         const raw = liveConfig(config);
@@ -227,6 +238,8 @@ export function apply(ctx, config) {
         resolveApiKey,
         failover: (provider, model) => {
             const raw = liveConfig(config);
+            if (proxyUrlOf(raw) !== undefined)
+                return undefined;
             if (!failoverMode(raw) || provider !== pooledProviderID(raw))
                 return undefined;
             const views = [...accounts().entries()].map(([id, connection]) => ({
@@ -349,7 +362,8 @@ export function apply(ctx, config) {
         // plan each model belongs to, which modalities it takes, and which
         // reasoning efforts it accepts. Without it there is no honest Go filter, so
         // a failed scan keeps the previous catalog instead of guessing.
-        const next = await fetchGoModels();
+        const proxy = proxyUrlOf(liveConfig(config));
+        const next = proxy ? await fetchGoModels(`${proxy}/provider/v1/models?view=client`) : await fetchGoModels();
         if (next.length === 0) {
             throw new Error('no Go models found; keeping the previous catalog');
         }

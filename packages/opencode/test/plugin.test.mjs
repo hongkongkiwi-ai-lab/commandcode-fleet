@@ -1,11 +1,21 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import plugin, { classifyError, configuredProviders, detectWindow, parseResetAt } from "../index.js"
+import plugin, {
+  applyProxyAuth,
+  classifyError,
+  configuredFleetProtocolUrl,
+  configuredProviders,
+  configuredProxyUrl,
+  detectWindow,
+  extractUsageFromResponse,
+  parseResetAt,
+  rewriteRequestUrl,
+} from "../index.js"
 
 const now = Date.now()
 
 test("exports a callable plugin with v1 and v2 entries", () => {
-  assert.equal(plugin.id, "multi-commandcode-provider")
+  assert.equal(plugin.id, "commandcode-fleet")
   assert.equal(typeof plugin.setup, "function")
   assert.equal(typeof plugin.server, "function")
 })
@@ -39,8 +49,8 @@ test("classifies quota windows and permission failures", () => {
     { type: "provider.auth", status: 403, message: "MODEL_NOT_IN_PLAN: Model not in plan" },
     now,
   )
-  assert.equal(permission?.kind, "disable")
-  assert.equal(permission?.reason, "permission")
+  assert.equal(permission?.kind, "model-block")
+  assert.equal(permission?.reason, "model-not-in-plan")
 
   const premium = classifyError(
     { type: "provider.auth", status: 403, message: "PREMIUM_CREDITS_EXHAUSTED: top up" },
@@ -73,14 +83,40 @@ test("resolves configured provider lists from options, env and defaults", () => 
     "commandcode",
     "zai-coding-plan",
   ])
-  const previous = process.env.MULTI_COMMANDCODE_PROVIDERS
+  const previous = process.env.COMMANDCODE_FLEET_PROVIDERS
   try {
-    process.env.MULTI_COMMANDCODE_PROVIDERS = "deepseek, groq"
+    process.env.COMMANDCODE_FLEET_PROVIDERS = "deepseek, groq"
     assert.deepEqual(configuredProviders({}), ["deepseek", "groq"])
-    delete process.env.MULTI_COMMANDCODE_PROVIDERS
+    delete process.env.COMMANDCODE_FLEET_PROVIDERS
     assert.deepEqual(configuredProviders({}), ["commandcode", "deepseek"])
   } finally {
-    if (previous === undefined) delete process.env.MULTI_COMMANDCODE_PROVIDERS
-    else process.env.MULTI_COMMANDCODE_PROVIDERS = previous
+    if (previous === undefined) delete process.env.COMMANDCODE_FLEET_PROVIDERS
+    else process.env.COMMANDCODE_FLEET_PROVIDERS = previous
   }
+})
+
+test("proxy mode rewrites request URLs and placeholder auth", () => {
+  assert.equal(configuredProxyUrl({ options: { proxyUrl: "http://127.0.0.1:8788/" } }), "http://127.0.0.1:8788")
+  const request = { url: "https://api.commandcode.ai/alpha/generate?x=1" }
+  assert.equal(rewriteRequestUrl(request, "http://127.0.0.1:8788"), true)
+  assert.equal(request.url, "http://127.0.0.1:8788/alpha/generate?x=1")
+  const headers = { Authorization: "Bearer real", "x-api-key": "real", authorization: "Bearer old" }
+  applyProxyAuth(headers, "proxy-token")
+  assert.equal(headers.authorization, "Bearer proxy-token")
+  assert.equal(headers["x-api-key"], undefined)
+  assert.equal(headers.Authorization, undefined)
+  assert.equal(configuredFleetProtocolUrl({ options: { proxyUrl: "http://127.0.0.1:8788" } }), "http://127.0.0.1:8787")
+})
+
+test("extracts usage from response bodies and SSE streams", () => {
+  const response = extractUsageFromResponse({
+    body: JSON.stringify({ usage: { prompt_tokens: 10, completion_tokens: 4 } }),
+  })
+  assert.deepEqual(response, { inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, reasoningTokens: 0 })
+  const sse = extractUsageFromResponse({
+    body: 'data: {"choices":[{"delta":{}}]}\n\ndata: {"usage":{"prompt_tokens":7,"completion_tokens":3}}\n\ndata: [DONE]\n\n',
+  })
+  assert.equal(sse?.inputTokens, 7)
+  assert.equal(sse?.outputTokens, 3)
+  assert.equal(extractUsageFromResponse({ body: "{}" }), undefined)
 })

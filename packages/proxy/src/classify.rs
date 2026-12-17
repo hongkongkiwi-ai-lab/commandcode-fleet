@@ -20,6 +20,8 @@ pub struct FailureInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     Disable,
+    /// The account is healthy, but this model is gated by the account's plan.
+    ModelBlock,
     Quota,
     Cooldown,
 }
@@ -279,6 +281,14 @@ pub fn classify_failure(info: &FailureInfo, now: u64) -> Option<Classification> 
     let rate_limit = parsed.as_ref().and_then(|value| walk_find(value, "rateLimit", 0));
     let window = detect_window(&text, rate_limit);
     let code_upper = code.to_ascii_uppercase();
+    if code_upper == "MODEL_NOT_IN_PLAN" || lower.contains("model_not_in_plan") || lower.contains("model not in plan") {
+        return Some(Classification {
+            kind: Kind::ModelBlock,
+            reason: "model-not-in-plan".to_string(),
+            until_ms: 0,
+            message,
+        });
+    }
     let is_quota = code_upper == "QUOTA"
         || code_upper == "ACCOUNT_QUOTA"
         || info.status == 402
@@ -302,7 +312,7 @@ pub fn classify_failure(info: &FailureInfo, now: u64) -> Option<Classification> 
         || code_upper == "AUTH"
         || code_upper == "INVALID_CREDENTIAL"
     {
-        let reason = if code_upper == "PERMISSION" || lower.contains("model_not_in_plan") {
+        let reason = if code_upper == "PERMISSION" {
             "permission"
         } else if code_upper == "INVALID_CREDENTIAL" {
             "credential"
@@ -403,9 +413,9 @@ mod tests {
             body: "{\"error\":{\"code\":\"MODEL_NOT_IN_PLAN\",\"message\":\"Model not in plan\"}}".to_string(),
             message: None,
         };
-        let c = classify_failure(&permission, now).expect("disable");
-        assert_eq!(c.kind, Kind::Disable);
-        assert_eq!(c.reason, "permission");
+        let c = classify_failure(&permission, now).expect("model block");
+        assert_eq!(c.kind, Kind::ModelBlock);
+        assert_eq!(c.reason, "model-not-in-plan");
 
         let premium = FailureInfo {
             status: 403,
@@ -416,6 +426,16 @@ mod tests {
         let c = classify_failure(&premium, now).expect("quota");
         assert_eq!(c.kind, Kind::Quota);
         assert_eq!(c.reason, "billing");
+
+        let auth = FailureInfo {
+            status: 401,
+            retry_after_ms: None,
+            body: "{\"error\":{\"code\":\"AUTH\",\"message\":\"invalid key\"}}".to_string(),
+            message: None,
+        };
+        let c = classify_failure(&auth, now).expect("auth disable");
+        assert_eq!(c.kind, Kind::Disable);
+        assert_eq!(c.reason, "auth");
     }
 
     #[test]

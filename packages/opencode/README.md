@@ -1,4 +1,4 @@
-# opencode-multi-commandcode-provider
+# commandcode-fleet-opencode
 
 OpenCode plugin for multiple provider accounts with **sticky automatic failover** (default providers: `commandcode`, `deepseek`) and clean Command Code model names.
 
@@ -8,11 +8,11 @@ See the [root README](../../README.md) for full behavior, configuration, trouble
 
 ```sh
 # published package
-opencode plugin add opencode-multi-commandcode-provider
+opencode plugin add commandcode-fleet-opencode
 
 # local checkout (OpenCode 2.5.x local plugin discovery)
-ln -sf "$PWD/multi-commandcode-provider/packages/opencode/index.js" \
-  ~/.config/opencode/plugins/multi-commandcode-provider.js
+ln -sf "$PWD/commandcode-fleet/packages/opencode/index.js" \
+  ~/.config/opencode/plugins/commandcode-fleet.js
 ```
 
 Then reload OpenCode (`opencode service restart`).
@@ -25,19 +25,21 @@ Then reload OpenCode (`opencode service restart`).
 
 ## What it does
 
-- Drains the current `commandcode` account until it hits a quota window (5h/weekly/daily/monthly/billing), a permission/auth failure (`401`/`403`/`MODEL_NOT_IN_PLAN`), a rate limit or a server error; then retries on the next healthy account with the same provider/model/settings. Sticky — stays on the account that took over until it fails too.
+- Drains the current `commandcode` account until it hits a quota window (5h/weekly/daily/monthly/billing), a permission/auth failure (`401`/`403`), a model plan gate (`MODEL_NOT_IN_PLAN`, scoped to that model only), a rate limit or a server error; then retries on the next healthy account with the same provider/model/settings. Sticky — stays on the account that took over until it fails too.
 - Syncs OpenCode's active credential on switch so usage panels report the real serving account.
 - Strips the `[CMD] ` model-name prefix.
-- Exposes the `commandcode_failover` tool (`status`, `use`, `enable`, `disable`, `reset`, optional `providerID`).
+- Exposes the `commandcode_failover` tool (`status`, `use`, `enable`, `disable`, `reset`, `usage`, `health`, `dashboard`, optional `providerID`). Fleet `usage`/`health` call the local proxy's `/usage`/`/healthz`; `dashboard` returns its URL.
 - Caches credential lookups with event-driven invalidation and reloads shared state across OpenCode processes.
 
 ## Providers
 
-Default provider list: `commandcode,deepseek`. Set `options.providers` (when installed as a package with options) or `MULTI_COMMANDCODE_PROVIDERS="commandcode,deepseek,zai-coding-plan"` (local file plugin). Credentials must be stored for the provider in OpenCode and use Bearer auth.
+Proxy mode: set `options.proxyUrl = "http://127.0.0.1:8788"` (or `COMMANDCODE_FLEET_PROXY_URL`) plus optional `proxyToken` / `COMMANDCODE_FLEET_CLIENT_TOKEN`; set `options.protocolUrl` / `COMMANDCODE_FLEET_PROTOCOL_URL` to point fleet tool calls at a custom protocol port. Embedded mode records token usage from response bodies when available and shows it in `commandcode_failover status`.
+
+Default provider list: `commandcode,deepseek`. Set `options.providers` (when installed as a package with options) or `COMMANDCODE_FLEET_PROVIDERS="commandcode,deepseek,zai-coding-plan"` (local file plugin). Credentials must be stored for the provider in OpenCode and use Bearer auth.
 
 ## State
 
-`~/.cache/multi-commandcode-provider/opencode/state.json` (override with `MULTI_COMMANDCODE_STATE_DIR`). Never contains keys.
+`~/.cache/commandcode-fleet/opencode/state.json` (override with `COMMANDCODE_FLEET_STATE_DIR`). Never contains keys.
 
 ## License
 

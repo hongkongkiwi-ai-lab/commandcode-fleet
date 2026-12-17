@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve multi-commandcode-provider.
+Thanks for helping improve commandcode-fleet.
 
 ## Setup
 

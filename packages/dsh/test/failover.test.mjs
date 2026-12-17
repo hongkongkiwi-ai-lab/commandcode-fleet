@@ -28,7 +28,10 @@ test('classifies Command Code failures', () => {
     { code: 'PERMISSION', failure: { status: 403 }, message: 'MODEL_NOT_IN_PLAN: x' },
     now,
   )
-  assert.deepEqual({ kind: permission?.kind, reason: permission?.reason }, { kind: 'disable', reason: 'permission' })
+  assert.deepEqual(
+    { kind: permission?.kind, reason: permission?.reason },
+    { kind: 'model-block', reason: 'model-not-in-plan' },
+  )
 
   const quota403 = classifyFailoverError(
     { code: 'AUTH', failure: { status: 403 }, message: 'PREMIUM_CREDITS_EXHAUSTED: top up' },

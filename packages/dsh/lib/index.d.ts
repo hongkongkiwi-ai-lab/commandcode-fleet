@@ -97,6 +97,13 @@ export interface Config {
     provider?: string;
     /** Display name for the pooled provider; defaults to `Command Code` (pooled) or `Command Code Go` (single/legacy). */
     displayName?: string;
+    /**
+     * Optional proxy base URL (for example `http://127.0.0.1:8788`, the native
+     * listener). When set, the provider sends `/alpha/generate` and catalog
+     * traffic to that proxy with a placeholder key and disables local failover;
+     * the proxy owns account rotation and usage accounting.
+     */
+    proxyUrl?: string;
 }
 export declare const AccountProfile: z<AccountProfile>;
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
@@ -111,6 +118,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     failover: z<boolean, boolean, "volatile-defined">;
     provider: z<string, string, "volatile-defined">;
     displayName: z<string, string, "volatile-defined">;
+    proxyUrl: z<string, string, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     accounts: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<AccountProfile, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<AccountProfile, string>>, "volatile-defined">;
     apiKeyEnv: z<string, string, "volatile-defined">;
@@ -123,6 +131,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     failover: z<boolean, boolean, "volatile-defined">;
     provider: z<string, string, "volatile-defined">;
     displayName: z<string, string, "volatile-defined">;
+    proxyUrl: z<string, string, "volatile-defined">;
 }>>, "plain">;
 /**
  * {@link Config} as the Loader holds it: every field is volatile, so a settings write

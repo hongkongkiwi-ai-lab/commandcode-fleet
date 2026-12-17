@@ -1,5 +1,5 @@
 {
-  "name": "opencode-multi-commandcode-provider",
+  "name": "commandcode-fleet-opencode",
   "version": "0.1.0",
   "description": "OpenCode plugin for multiple Command Code accounts with sticky automatic failover and clean model names",
   "type": "module",
@@ -24,15 +24,15 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider.git",
+    "url": "git+https://github.com/hongkongkiwi-ai-lab/commandcode-fleet.git",
     "directory": "packages/opencode"
   },
   "engines": {
     "node": ">=22"
   },
-  "homepage": "https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/tree/main/packages/opencode",
+  "homepage": "https://github.com/hongkongkiwi-ai-lab/commandcode-fleet/tree/main/packages/opencode",
   "bugs": {
-    "url": "https://github.com/hongkongkiwi-ai-lab/multi-commandcode-provider/issues"
+    "url": "https://github.com/hongkongkiwi-ai-lab/commandcode-fleet/issues"
   },
   "publishConfig": {
     "access": "public"

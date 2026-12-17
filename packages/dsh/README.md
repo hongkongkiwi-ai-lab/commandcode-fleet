@@ -1,4 +1,4 @@
-# dsh-multi-commandcode-provider
+# commandcode-fleet-dsh
 
 Multi-account Command Code Go provider for **DeepSeek Harness (DSH)** with **sticky automatic failover**.
 
@@ -9,8 +9,8 @@ See the [root README](../../README.md) for full behavior, configuration tables a
 ## Install
 
 ```sh
-dsh plugin --profile web add file:./multi-commandcode-provider/packages/dsh
-# or once published: dsh plugin --profile web add dsh-multi-commandcode-provider
+dsh plugin --profile web add file:./commandcode-fleet/packages/dsh
+# or once published: dsh plugin --profile web add commandcode-fleet-dsh
 ```
 
 Credentials go in `~/.dsh/.credentials.yaml`:
@@ -24,7 +24,7 @@ Example profile patch (`~/.dsh/profiles/web/cordis.patch.yml`):
 
 ```yaml
 - id: commandcode-go-provider
-  name: dsh-multi-commandcode-provider
+  name: commandcode-fleet-dsh
   config:
     accounts:
       main:
@@ -36,17 +36,17 @@ Example profile patch (`~/.dsh/profiles/web/cordis.patch.yml`):
     failover: true
 ```
 
-`failover: true` (default) pools all accounts behind one route (`commandcode`); set `failover: false` for upstream-style one-route-per-account.
+`failover: true` (default) pools all accounts behind one route (`commandcode`); set `failover: false` for upstream-style one-route-per-account. Optional `proxyUrl: http://127.0.0.1:8788` delegates `/alpha/generate` and catalog scans to the Rust proxy with a placeholder key and disables local failover. `MODEL_NOT_IN_PLAN` blocks only that model on the account instead of disabling the account for all models.
 
 ## State
 
-`~/.cache/multi-commandcode-provider/dsh/state.json` (override with `MULTI_COMMANDCODE_STATE_DIR`). Remove an entry or the file to re-enable a permission-disabled account.
+`~/.cache/commandcode-fleet/dsh/state.json` (override with `COMMANDCODE_FLEET_STATE_DIR`). Remove an entry or the file to re-enable a permission-disabled account.
 
 ## Development
 
 ```sh
 pnpm install         # from repo root
-pnpm --filter dsh-multi-commandcode-provider test
+pnpm --filter commandcode-fleet-dsh test
 ```
 
 ## License

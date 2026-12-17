@@ -7,7 +7,7 @@
  * and disabled state persist in a small JSON file so a restart does not forget
  * an exhausted account.
  *
- * @module multi-commandcode-provider/failover
+ * @module commandcode-fleet/failover
  */
 
 import fs from 'node:fs'
@@ -24,7 +24,7 @@ export interface FailoverAccount {
 
 /** What a failure means for the account that produced it. */
 export interface FailoverClassification {
-  kind: 'disable' | 'quota' | 'cooldown'
+  kind: 'disable' | 'model-block' | 'quota' | 'cooldown'
   reason: string
   until?: number
   message: string
@@ -49,6 +49,7 @@ interface AccountState {
   cooldownUntil?: number
   cooldownReason?: string
   quota: Record<string, QuotaState>
+  blockedModels?: Record<string, string>
   lastStatus?: number
   lastErrorType?: string
   lastErrorMessage?: string
@@ -70,13 +71,8 @@ const MAX_COOLDOWN = 31 * DAY
 
 function defaultStatePath(): string {
   const cache = process.env.XDG_CACHE_HOME || join(homedir(), '.cache')
-  const base = process.env.MULTI_COMMANDCODE_STATE_DIR || join(cache, 'multi-commandcode-provider', 'dsh')
+  const base = process.env.COMMANDCODE_FLEET_STATE_DIR || join(cache, 'commandcode-fleet', 'dsh')
   return join(base, 'state.json')
-}
-
-function legacyStatePath(): string {
-  const cache = process.env.XDG_CACHE_HOME || join(homedir(), '.cache')
-  return join(cache, 'dsh-multi-commandcode-provider', 'state.json')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -97,6 +93,12 @@ function normalizeAccount(value: unknown): AccountState {
       }
     }
   }
+  const blockedModels: Record<string, string> = {}
+  if (isRecord(source.blockedModels)) {
+    for (const [modelID, reason] of Object.entries(source.blockedModels)) {
+      if (typeof reason === 'string') blockedModels[modelID] = reason
+    }
+  }
   return {
     disabled: source.disabled === true,
     ...(typeof source.disabledReason === 'string' ? { disabledReason: source.disabledReason } : {}),
@@ -104,6 +106,7 @@ function normalizeAccount(value: unknown): AccountState {
     ...(typeof source.cooldownUntil === 'number' ? { cooldownUntil: source.cooldownUntil } : {}),
     ...(typeof source.cooldownReason === 'string' ? { cooldownReason: source.cooldownReason } : {}),
     quota,
+    ...(Object.keys(blockedModels).length > 0 ? { blockedModels } : {}),
     ...(typeof source.lastStatus === 'number' ? { lastStatus: source.lastStatus } : {}),
     ...(typeof source.lastErrorType === 'string' ? { lastErrorType: source.lastErrorType } : {}),
     ...(typeof source.lastErrorMessage === 'string' ? { lastErrorMessage: source.lastErrorMessage } : {}),
@@ -306,6 +309,10 @@ export function classifyFailoverError(error: unknown, now = Date.now()): Failove
     return { kind: 'quota', reason: window, until, message }
   }
 
+  if (/model_not_in_plan|model not in plan/i.test(text)) {
+    return { kind: 'model-block', reason: 'model-not-in-plan', message }
+  }
+
   if (code === 'PERMISSION' || code === 'AUTH' || code === 'INVALID_CREDENTIAL' || status === 401 || status === 403) {
     return {
       kind: 'disable',
@@ -346,14 +353,11 @@ export class FailoverPool {
   }
 
   private load(): PoolState {
-    for (const file of [this.statePath, legacyStatePath()]) {
-      try {
-        return normalizeState(JSON.parse(fs.readFileSync(file, 'utf8')))
-      } catch {
-        // Try the next fallback.
-      }
+    try {
+      return normalizeState(JSON.parse(fs.readFileSync(this.statePath, 'utf8')))
+    } catch {
+      return normalizeState(undefined)
     }
-    return normalizeState(undefined)
   }
 
   private persist(): void {
@@ -375,9 +379,10 @@ export class FailoverPool {
 
   private ensureAccount(integrationID: string, credentialID: string): AccountState {
     const integration = this.ensureIntegration(integrationID)
-    integration.accounts[credentialID] ??= { quota: {} }
+    integration.accounts[credentialID] ??= { quota: {}, blockedModels: {} }
     const account = integration.accounts[credentialID]
     account.quota ??= {}
+    account.blockedModels ??= {}
     return account
   }
 
@@ -391,6 +396,9 @@ export class FailoverPool {
     if (account.disabled) return { healthy: false, reason: 'disabled' }
     if (account.cooldownUntil !== undefined && account.cooldownUntil > now) {
       return { healthy: false, reason: account.cooldownReason ?? 'cooldown' }
+    }
+    if (modelID.length > 0 && account.blockedModels?.[modelID]) {
+      return { healthy: false, reason: account.blockedModels[modelID] }
     }
     for (const scope of ['*', modelID]) {
       const quota = account.quota[scope]
@@ -420,7 +428,7 @@ export class FailoverPool {
   /** Record a classified failure; returns undefined when the error is not account-failover. */
   recordFailure(
     provider: string,
-    _modelID: string,
+    modelID: string,
     accountID: string,
     error: unknown,
   ): FailoverClassification | undefined {
@@ -439,6 +447,10 @@ export class FailoverPool {
       delete account.cooldownUntil
       delete account.cooldownReason
       this.log(`disabled account ${accountID}: ${classification.reason}`)
+    } else if (classification.kind === 'model-block') {
+      account.blockedModels ??= {}
+      account.blockedModels[modelID.length > 0 ? modelID : '*'] = classification.reason
+      this.log(`blocked model ${modelID || '*'} on account ${accountID}: ${classification.reason}`)
     } else if (classification.kind === 'quota') {
       account.quota['*'] = {
         until: classification.until ?? Date.now() + durationFor(classification.reason),

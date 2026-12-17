@@ -1,0 +1,22 @@
+[Unit]
+Description=commandcode-fleet multi-account Command Code provider and proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/commandcode-fleet --config %h/.config/commandcode-fleet/proxy.json
+Restart=on-failure
+RestartSec=2
+# Provide keys via an EnvironmentFile or uncomment below:
+# Environment=COMMANDCODE_API_KEY=your-key
+# Environment=COMMANDCODE_API_KEY_2=your-second-key
+# Uncomment to require client auth:
+# Environment=COMMANDCODE_FLEET_CLIENT_TOKEN=change-me
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.cache/commandcode-fleet
+
+[Install]
+WantedBy=default.target
