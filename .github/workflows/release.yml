@@ -5,10 +5,24 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. v0.2.0"
+        required: true
+        type: string
+      publish:
+        description: "Publish/update the GitHub Release"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
   id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   npm:
@@ -18,7 +32,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
         with:
           version: 11
@@ -48,7 +62,7 @@ jobs:
       run:
         working-directory: packages/proxy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked
       - name: Publish crate
@@ -61,50 +75,15 @@ jobs:
           fi
           cargo publish --locked --token "$CARGO_REGISTRY_TOKEN"
 
-  binaries:
-    name: Build release binary (${{ matrix.os }})
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ${{ matrix.os }}
+  rust-binaries:
+    name: Rust cross-platform release
+    uses: hongkongkiwi-ai-lab/.github/.github/workflows/release-rust.yml@main
+    with:
+      tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      package-dir: packages/proxy
+      package: commandcode-fleet-proxy
+      artifact-name: commandcode-fleet
+      linux-libc: musl
+      publish: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            asset: commandcode-fleet-linux-x86_64.tar.gz
-          - os: macos-latest
-            asset: commandcode-fleet-macos-arm64.tar.gz
-          - os: macos-13
-            asset: commandcode-fleet-macos-x86_64.tar.gz
-          - os: windows-latest
-            asset: commandcode-fleet-windows-x86_64.zip
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/proxy
-      - run: cargo build --release --locked --manifest-path packages/proxy/Cargo.toml
-      - name: Package binary (unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          cd packages/proxy/target/release
-          tar -czf "${{ matrix.asset }}" commandcode-fleet
-          python3 -c 'import hashlib,sys; name=sys.argv[1]; print(hashlib.sha256(open(name,"rb").read()).hexdigest()+"  "+name)' "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
-          mkdir -p "${{ github.workspace }}/dist"
-          mv "${{ matrix.asset }}" "${{ matrix.asset }}.sha256" "${{ github.workspace }}/dist/"
-      - name: Package binary (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Compress-Archive -Path packages/proxy/target/release/commandcode-fleet.exe -DestinationPath "${{ matrix.asset }}"
-          $hash = (Get-FileHash "${{ matrix.asset }}" -Algorithm SHA256).Hash.ToLower()
-          Set-Content -Path "${{ matrix.asset }}.sha256" -Value "$hash  ${{ matrix.asset }}" -Encoding ascii
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Move-Item "${{ matrix.asset }}" "${{ matrix.asset }}.sha256" dist/
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
