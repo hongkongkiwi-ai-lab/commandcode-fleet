@@ -1,6 +1,6 @@
 {
   "name": "commandcode-fleet-opencode",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "OpenCode plugin for multiple Command Code accounts with sticky automatic failover and clean model names",
   "type": "module",
   "main": "./index.js",

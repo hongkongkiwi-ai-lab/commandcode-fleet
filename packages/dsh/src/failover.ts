@@ -30,6 +30,23 @@ export interface FailoverClassification {
   message: string
 }
 
+/** Token usage reported by one streamed turn. */
+export interface FailoverUsage {
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  reasoningTokens?: number
+}
+
+interface UsageTotals {
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  reasoningTokens: number
+  updatedAt: number
+}
+
 export interface FailoverPoolOptions {
   log?: (message: string) => void
   statePath?: string
@@ -50,6 +67,7 @@ interface AccountState {
   cooldownReason?: string
   quota: Record<string, QuotaState>
   blockedModels?: Record<string, string>
+  usage?: UsageTotals
   lastStatus?: number
   lastErrorType?: string
   lastErrorMessage?: string
@@ -99,6 +117,16 @@ function normalizeAccount(value: unknown): AccountState {
       if (typeof reason === 'string') blockedModels[modelID] = reason
     }
   }
+  const usage: UsageTotals | undefined = isRecord(source.usage)
+    ? {
+        requests: typeof source.usage.requests === 'number' ? source.usage.requests : 0,
+        inputTokens: typeof source.usage.inputTokens === 'number' ? source.usage.inputTokens : 0,
+        outputTokens: typeof source.usage.outputTokens === 'number' ? source.usage.outputTokens : 0,
+        cacheReadTokens: typeof source.usage.cacheReadTokens === 'number' ? source.usage.cacheReadTokens : 0,
+        reasoningTokens: typeof source.usage.reasoningTokens === 'number' ? source.usage.reasoningTokens : 0,
+        updatedAt: typeof source.usage.updatedAt === 'number' ? source.usage.updatedAt : Date.now(),
+      }
+    : undefined
   return {
     disabled: source.disabled === true,
     ...(typeof source.disabledReason === 'string' ? { disabledReason: source.disabledReason } : {}),
@@ -107,6 +135,7 @@ function normalizeAccount(value: unknown): AccountState {
     ...(typeof source.cooldownReason === 'string' ? { cooldownReason: source.cooldownReason } : {}),
     quota,
     ...(Object.keys(blockedModels).length > 0 ? { blockedModels } : {}),
+    ...(usage !== undefined ? { usage } : {}),
     ...(typeof source.lastStatus === 'number' ? { lastStatus: source.lastStatus } : {}),
     ...(typeof source.lastErrorType === 'string' ? { lastErrorType: source.lastErrorType } : {}),
     ...(typeof source.lastErrorMessage === 'string' ? { lastErrorMessage: source.lastErrorMessage } : {}),
@@ -474,6 +503,26 @@ export class FailoverPool {
     const integration = this.ensureIntegration(provider)
     if (integration.current === accountID) return
     integration.current = accountID
+    this.persist()
+  }
+
+  recordUsage(provider: string, accountID: string, usage: FailoverUsage): void {
+    const account = this.ensureAccount(provider, accountID)
+    const current = account.usage ?? {
+      requests: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      reasoningTokens: 0,
+      updatedAt: Date.now(),
+    }
+    current.requests += 1
+    current.inputTokens += usage.inputTokens ?? 0
+    current.outputTokens += usage.outputTokens ?? 0
+    current.cacheReadTokens += usage.cacheReadTokens ?? 0
+    current.reasoningTokens += usage.reasoningTokens ?? 0
+    current.updatedAt = Date.now()
+    account.usage = current
     this.persist()
   }
 }

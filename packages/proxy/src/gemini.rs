@@ -802,12 +802,14 @@ pub async fn generate(State(state): State<AppState>, request: Request) -> Respon
         let Some(account) = state.account(&account_id) else {
             continue;
         };
-        let builder = state
-            .client
-            .post(&url)
-            .header(header::CONTENT_TYPE, "application/json")
-            .bearer_auth(&account.api_key)
-            .body(upstream_bytes.clone());
+        let builder = crate::cli_headers::apply(
+            state
+                .client
+                .post(&url)
+                .header(header::CONTENT_TYPE, "application/json")
+                .bearer_auth(&account.api_key)
+                .body(upstream_bytes.clone()),
+        );
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();

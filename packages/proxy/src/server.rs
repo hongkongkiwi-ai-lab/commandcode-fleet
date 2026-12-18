@@ -302,7 +302,7 @@ fn forward_headers(builder: reqwest::RequestBuilder, headers: &HeaderMap) -> req
             next = next.header(name, value.clone());
         }
     }
-    next
+    crate::cli_headers::apply(next)
 }
 
 pub(crate) fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
@@ -508,7 +508,7 @@ async fn proxy_get(state: AppState, subpath: &str) -> Response {
         let Some(account) = state.account(&account_id) else {
             continue;
         };
-        let builder = state.client.request(Method::GET, &url).bearer_auth(&account.api_key);
+        let builder = crate::cli_headers::apply(state.client.request(Method::GET, &url).bearer_auth(&account.api_key));
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();
@@ -578,7 +578,7 @@ pub(crate) async fn fetch_models(
         let Some(account) = state.account(&account_id) else {
             continue;
         };
-        let builder = state.client.request(Method::GET, &url).bearer_auth(&account.api_key);
+        let builder = crate::cli_headers::apply(state.client.request(Method::GET, &url).bearer_auth(&account.api_key));
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();

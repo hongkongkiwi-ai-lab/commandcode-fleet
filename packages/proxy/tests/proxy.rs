@@ -28,6 +28,7 @@ fn test_config(base_url: String, accounts: Vec<Account>, features: Features) -> 
         client_token: None,
         native_audit: false,
         events_log: true,
+        events_max_bytes: 10 * 1024 * 1024,
         stream_idle_timeout_secs: 300,
         pricing: HashMap::new(),
     }
@@ -808,6 +809,7 @@ async fn usage_poller_records_upstream_summary() {
     let report = pool.usage_report(&[("main".to_string(), "main".to_string())]);
     let summary = report.accounts[0].upstream_summary.as_ref().expect("summary");
     assert_eq!(summary.summary["fiveHour"]["used"], 1);
+    assert_eq!(_seen.lock().unwrap().last().unwrap().version.as_deref(), Some("1.74.0"));
     upstream_task.abort();
 }
 

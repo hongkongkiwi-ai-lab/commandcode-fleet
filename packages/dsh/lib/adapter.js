@@ -251,7 +251,11 @@ export class CommandCodeGoAdapter extends LlmAdapter {
         if (candidates === undefined) {
             const connection = this.config.account(options.provider);
             const apiKey = await this.config.resolveApiKey(options.provider);
-            yield* this.streamAttempt(options, connection, apiKey);
+            for await (const chunk of this.streamAttempt(options, connection, apiKey)) {
+                if (chunk.type === 'usage')
+                    this.config.onUsage?.(options.provider, options.provider, chunk.usage);
+                yield chunk;
+            }
             return;
         }
         let lastError;
@@ -273,6 +277,8 @@ export class CommandCodeGoAdapter extends LlmAdapter {
             try {
                 for await (const chunk of this.streamAttempt(options, candidate.connection, apiKey)) {
                     emitted = true;
+                    if (chunk.type === 'usage')
+                        this.config.onUsage?.(options.provider, candidate.id, chunk.usage);
                     yield chunk;
                 }
                 this.config.onFailoverSuccess?.(options.provider, candidate.id);

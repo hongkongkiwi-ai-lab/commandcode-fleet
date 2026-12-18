@@ -686,12 +686,14 @@ async fn handle(state: AppState, request: Request, mode: Mode) -> Response {
         let Some(account) = state.account(&account_id) else {
             continue;
         };
-        let builder = state
-            .client
-            .post(&url)
-            .header(header::CONTENT_TYPE, "application/json")
-            .bearer_auth(&account.api_key)
-            .body(upstream_bytes.clone());
+        let builder = crate::cli_headers::apply(
+            state
+                .client
+                .post(&url)
+                .header(header::CONTENT_TYPE, "application/json")
+                .bearer_auth(&account.api_key)
+                .body(upstream_bytes.clone()),
+        );
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();
@@ -951,12 +953,14 @@ async fn handle_embeddings(state: AppState, request: Request, legacy: bool) -> R
         let Some(account) = state.account(&account_id) else {
             continue;
         };
-        let builder = state
-            .client
-            .post(&url)
-            .header(header::CONTENT_TYPE, "application/json")
-            .bearer_auth(&account.api_key)
-            .body(upstream_bytes.clone());
+        let builder = crate::cli_headers::apply(
+            state
+                .client
+                .post(&url)
+                .header(header::CONTENT_TYPE, "application/json")
+                .bearer_auth(&account.api_key)
+                .body(upstream_bytes.clone()),
+        );
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();

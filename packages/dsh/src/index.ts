@@ -393,6 +393,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     onFailoverFailure: (provider, model, accountID, error) =>
       pool.recordFailure(provider, model, accountID, error) !== undefined,
     onFailoverSuccess: (provider, accountID) => pool.recordSuccess(provider, accountID),
+    onUsage: (provider, accountID, usage) => pool.recordUsage(provider, accountID, usage),
     // Resolved lazily at request time: the service is present in every web
     // deployment, and a context without one degrades to the adapter's clear
     // image error instead of a raw cordis trap message.

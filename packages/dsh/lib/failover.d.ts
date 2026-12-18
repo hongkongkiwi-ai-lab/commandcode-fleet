@@ -23,6 +23,13 @@ export interface FailoverClassification {
     until?: number;
     message: string;
 }
+/** Token usage reported by one streamed turn. */
+export interface FailoverUsage {
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    reasoningTokens?: number;
+}
 export interface FailoverPoolOptions {
     log?: (message: string) => void;
     statePath?: string;
@@ -48,4 +55,5 @@ export declare class FailoverPool {
     /** Record a classified failure; returns undefined when the error is not account-failover. */
     recordFailure(provider: string, modelID: string, accountID: string, error: unknown): FailoverClassification | undefined;
     recordSuccess(provider: string, accountID: string): void;
+    recordUsage(provider: string, accountID: string, usage: FailoverUsage): void;
 }

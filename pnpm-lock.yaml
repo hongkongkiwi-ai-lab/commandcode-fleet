@@ -12,6 +12,8 @@ importers:
         specifier: ^2.6.11
         version: 2.6.11
 
+  packages/cli: {}
+
   packages/dsh:
     dependencies:
       undici:

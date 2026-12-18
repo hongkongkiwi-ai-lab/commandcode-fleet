@@ -21,4 +21,4 @@ labels: bug
 
 ## Logs / state snapshot
 
-<!-- Redact API keys. `~/.cache/multi-commandcode-provider/.../state.json` and `/healthz` help. -->
+<!-- Redact API keys. `~/.cache/commandcode-fleet/.../state.json` and `/healthz` help. -->

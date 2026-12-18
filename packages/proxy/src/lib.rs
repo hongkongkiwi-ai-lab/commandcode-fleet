@@ -3,6 +3,7 @@
 //! Ollama and transparent native Command Code passthrough modes.
 
 pub mod classify;
+pub mod cli_headers;
 pub mod config;
 pub mod gemini;
 pub mod http_body;

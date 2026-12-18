@@ -1,0 +1,37 @@
+{
+  "name": "commandcode-fleet-cli",
+  "version": "0.2.0",
+  "description": "npx launcher for the commandcode-fleet multi-account Command Code provider and proxy",
+  "type": "module",
+  "bin": {
+    "commandcode-fleet": "./bin/commandcode-fleet.js"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "keywords": [
+    "commandcode",
+    "command-code",
+    "proxy",
+    "failover",
+    "multi-account",
+    "cli"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hongkongkiwi-ai-lab/commandcode-fleet.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/hongkongkiwi-ai-lab/commandcode-fleet",
+  "bugs": {
+    "url": "https://github.com/hongkongkiwi-ai-lab/commandcode-fleet/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

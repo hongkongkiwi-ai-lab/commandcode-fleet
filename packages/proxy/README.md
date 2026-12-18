@@ -83,7 +83,7 @@ CLI flags:
 --disable <features>   Comma-separated features to disable
 ```
 
-Environment: `COMMANDCODE_API_KEYS`, `COMMANDCODE_API_KEY`, `COMMANDCODE_FLEET_PROXY_HOST`, `COMMANDCODE_FLEET_PROXY_PORT`, `COMMANDCODE_FLEET_NATIVE_HOST`, `COMMANDCODE_FLEET_NATIVE_PORT`, `COMMANDCODE_FLEET_FEATURES`, `COMMANDCODE_FLEET_CLIENT_TOKEN`, `COMMANDCODE_FLEET_NATIVE_AUDIT`, `COMMANDCODE_FLEET_EVENTS_LOG`, `COMMANDCODE_FLEET_STREAM_IDLE_TIMEOUT_SECS`, `COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS` (default `300`), `COMMANDCODE_FLEET_STATE_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`.
+Environment: `COMMANDCODE_API_KEYS`, `COMMANDCODE_API_KEY`, `COMMANDCODE_FLEET_PROXY_HOST`, `COMMANDCODE_FLEET_PROXY_PORT`, `COMMANDCODE_FLEET_NATIVE_HOST`, `COMMANDCODE_FLEET_NATIVE_PORT`, `COMMANDCODE_FLEET_FEATURES`, `COMMANDCODE_FLEET_CLIENT_TOKEN`, `COMMANDCODE_FLEET_NATIVE_AUDIT`, `COMMANDCODE_FLEET_EVENTS_LOG`, `COMMANDCODE_FLEET_EVENTS_MAX_BYTES`, `COMMANDCODE_FLEET_STREAM_IDLE_TIMEOUT_SECS`, `COMMANDCODE_FLEET_CLI_VERSION`, `COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS` (default `300`), `COMMANDCODE_FLEET_STATE_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`.
 
 ## Endpoints
 
@@ -293,7 +293,7 @@ CLI mirrors these (`status`, `accounts`, `usage`, `metrics`, `use|enable|disable
 }
 ```
 
-Without `cache_read_per_million`, cache reads use the input price. Cost is an estimate from token counters and pricing you supply, not a bill.
+Without `cache_read_per_million`, cache reads use the input price. Optional `reasoning_per_million` prices reasoning tokens separately (subtracted from output tokens when provided). Upstream requests include Command Code CLI compatibility headers (`x-command-code-version`, `x-cli-environment`, `x-co-flag`, `user-agent`); override the version with `COMMANDCODE_FLEET_CLI_VERSION` (default `1.74.0`). `events_max_bytes` (default 10 MiB, env `COMMANDCODE_FLEET_EVENTS_MAX_BYTES`, `0` disables) rotates `events.jsonl` to `events.jsonl.1`. Cost is an estimate from token counters and pricing you supply, not a bill.
 
 ## Session affinity & model routing
 
@@ -331,6 +331,7 @@ OPENAI_BASE_URL=http://127.0.0.1:8787/v1 OPENAI_API_KEY=dummy aider --model open
 - `Dockerfile` (multi-stage Rust build → Debian slim runtime with `ca-certificates`) and `docker-compose.yml` at repo root; mount `~/.config/commandcode-fleet` read-only and `~/.cache/commandcode-fleet` writable, set `COMMANDCODE_API_KEY`/`COMMANDCODE_API_KEY_2`.
 - systemd template: `packaging/systemd/commandcode-fleet.service`; launchd template: `packaging/launchd/com.hongkongkiwi.commandcode-fleet.plist`.
 - GitHub release workflow publishes tarballs/zip binaries for Linux x86_64, macOS arm64/x86_64 and Windows x86_64.
+- `npx commandcode-fleet-cli` downloads the matching release binary into `~/.cache/commandcode-fleet/bin`; Homebrew formula template at `packaging/homebrew/commandcode-fleet.rb`.
 - `commandcode-fleet init` writes a ready config template; `commandcode-fleet doctor` checks config/accounts/state/events/CLI-auth/proxy reachability.
 
 ## Tests

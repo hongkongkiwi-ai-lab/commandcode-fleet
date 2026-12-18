@@ -146,6 +146,7 @@ pub struct Pool {
     usage_writes: AtomicU64,
     last_usage_persist_ms: AtomicU64,
     events_enabled: AtomicBool,
+    events_max_bytes: AtomicU64,
 }
 
 fn ensure_integration(state: &mut PoolState) -> &mut IntegrationState {
@@ -212,11 +213,16 @@ impl Pool {
             usage_writes: AtomicU64::new(0),
             last_usage_persist_ms: AtomicU64::new(0),
             events_enabled: AtomicBool::new(true),
+            events_max_bytes: AtomicU64::new(10 * 1024 * 1024),
         }
     }
 
     pub fn disable_events(&self) {
         self.events_enabled.store(false, Ordering::Relaxed);
+    }
+
+    pub fn set_events_max_bytes(&self, bytes: u64) {
+        self.events_max_bytes.store(bytes, Ordering::Relaxed);
     }
 
     fn append_event(&self, event: &serde_json::Value) {
@@ -237,6 +243,18 @@ impl Pool {
             return;
         };
         line.push('\n');
+        let max_bytes = self.events_max_bytes.load(Ordering::Relaxed);
+        if max_bytes > 0 {
+            if let Ok(metadata) = fs::metadata(&self.events_path) {
+                if metadata.len().saturating_add(line.len() as u64) > max_bytes {
+                    let rotated = self.events_path.with_extension("jsonl.1");
+                    let _ = fs::remove_file(&rotated);
+                    if let Err(error) = fs::rename(&self.events_path, &rotated) {
+                        eprintln!("[proxy] failed to rotate event log: {error}");
+                    }
+                }
+            }
+        }
         let mut options = OpenOptions::new();
         options.append(true).create(true);
         #[cfg(unix)]

@@ -45,6 +45,16 @@ function normalizeAccount(value) {
                 blockedModels[modelID] = reason;
         }
     }
+    const usage = isRecord(source.usage)
+        ? {
+            requests: typeof source.usage.requests === 'number' ? source.usage.requests : 0,
+            inputTokens: typeof source.usage.inputTokens === 'number' ? source.usage.inputTokens : 0,
+            outputTokens: typeof source.usage.outputTokens === 'number' ? source.usage.outputTokens : 0,
+            cacheReadTokens: typeof source.usage.cacheReadTokens === 'number' ? source.usage.cacheReadTokens : 0,
+            reasoningTokens: typeof source.usage.reasoningTokens === 'number' ? source.usage.reasoningTokens : 0,
+            updatedAt: typeof source.usage.updatedAt === 'number' ? source.usage.updatedAt : Date.now(),
+        }
+        : undefined;
     return {
         disabled: source.disabled === true,
         ...(typeof source.disabledReason === 'string' ? { disabledReason: source.disabledReason } : {}),
@@ -53,6 +63,7 @@ function normalizeAccount(value) {
         ...(typeof source.cooldownReason === 'string' ? { cooldownReason: source.cooldownReason } : {}),
         quota,
         ...(Object.keys(blockedModels).length > 0 ? { blockedModels } : {}),
+        ...(usage !== undefined ? { usage } : {}),
         ...(typeof source.lastStatus === 'number' ? { lastStatus: source.lastStatus } : {}),
         ...(typeof source.lastErrorType === 'string' ? { lastErrorType: source.lastErrorType } : {}),
         ...(typeof source.lastErrorMessage === 'string' ? { lastErrorMessage: source.lastErrorMessage } : {}),
@@ -397,6 +408,25 @@ export class FailoverPool {
         if (integration.current === accountID)
             return;
         integration.current = accountID;
+        this.persist();
+    }
+    recordUsage(provider, accountID, usage) {
+        const account = this.ensureAccount(provider, accountID);
+        const current = account.usage ?? {
+            requests: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            reasoningTokens: 0,
+            updatedAt: Date.now(),
+        };
+        current.requests += 1;
+        current.inputTokens += usage.inputTokens ?? 0;
+        current.outputTokens += usage.outputTokens ?? 0;
+        current.cacheReadTokens += usage.cacheReadTokens ?? 0;
+        current.reasoningTokens += usage.reasoningTokens ?? 0;
+        current.updatedAt = Date.now();
+        account.usage = current;
         this.persist();
     }
 }

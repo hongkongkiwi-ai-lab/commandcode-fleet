@@ -89,3 +89,21 @@ test('sticky order drains current account then rotates back', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('records embedded usage totals per account', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-failover-usage-test-'))
+  const statePath = path.join(dir, 'state.json')
+  try {
+    const pool = new FailoverPool({ statePath })
+    pool.recordUsage('commandcode', 'a', { inputTokens: 100, outputTokens: 20, cacheReadTokens: 5, reasoningTokens: 3 })
+    const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+    const usage = saved.integrations.commandcode.accounts.a.usage
+    assert.equal(usage.requests, 1)
+    assert.equal(usage.inputTokens, 100)
+    assert.equal(usage.outputTokens, 20)
+    assert.equal(usage.cacheReadTokens, 5)
+    assert.equal(usage.reasoningTokens, 3)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

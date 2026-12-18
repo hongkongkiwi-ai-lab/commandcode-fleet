@@ -2,7 +2,7 @@
 
 All notable changes to this repository are documented here. The project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-17
 
 ### Changed
 
@@ -27,6 +27,7 @@ All notable changes to this repository are documented here. The project follows 
 - **OpenCode/DSH**: OpenCode tool `usage`/`health`/`dashboard` actions and embedded response usage tracking; DSH model-scoped blocks.
 - **Packaging**: Dockerfile/compose, systemd/launchd templates, release binary builds for Linux/macOS/Windows; harness recipes and expanded docs.
 - Full proxy mode/endpoint/feature documentation in `packages/proxy/README.md` and the root README.
+- Distribution: `commandcode-fleet-cli` npx launcher package, Homebrew formula template, event-log rotation, separate reasoning-token pricing, and DSH embedded usage totals.
 
 ## [0.1.0] - 2026-12-16
 

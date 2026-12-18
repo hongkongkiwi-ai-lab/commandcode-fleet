@@ -29,8 +29,9 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - run: pnpm --filter opencode-multi-commandcode-provider publish --no-git-checks --access public --provenance
-      - run: pnpm --filter dsh-multi-commandcode-provider publish --no-git-checks --access public --provenance
+      - run: pnpm --filter commandcode-fleet-opencode publish --no-git-checks --access public --provenance
+      - run: pnpm --filter commandcode-fleet-dsh publish --no-git-checks --access public --provenance
+      - run: pnpm --filter commandcode-fleet-cli publish --no-git-checks --access public --provenance
     env:
       NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 

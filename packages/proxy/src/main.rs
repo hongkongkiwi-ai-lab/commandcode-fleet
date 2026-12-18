@@ -683,7 +683,10 @@ async fn run() -> Result<(), String> {
     if !config.events_log {
         pool.disable_events();
     }
-    let mut builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(10));
+    pool.set_events_max_bytes(config.events_max_bytes);
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .default_headers(commandcode_fleet_proxy::cli_headers::default_headers());
     if config.http1 {
         builder = builder.http1_only();
     }

@@ -17,7 +17,7 @@ import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attac
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials';
 import type { GenerateOptions, ImageAttachmentAccess, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, ResolvedRetryPolicy, StreamChunk } from '@deepseek-ai/dsh-llm';
 import { LlmAdapter } from '@deepseek-ai/dsh-llm';
-import type { FailoverAccount } from './failover.js';
+import type { FailoverAccount, FailoverUsage } from './failover.js';
 import { DEFAULT_MAX_TOKENS } from './protocol.js';
 /** One catalog model advertised by the adapter. */
 export interface CommandCodeGoModel {
@@ -75,6 +75,8 @@ export interface CommandCodeGoAdapterOptions {
     onFailoverFailure?: (provider: string, model: string, accountId: string, error: unknown) => boolean;
     /** Record a completed stream on the winning account. */
     onFailoverSuccess?: (provider: string, accountId: string) => void;
+    /** Record token usage reported by a streamed turn. */
+    onUsage?: (provider: string, accountId: string, usage: FailoverUsage) => void;
     /**
      * The durable attachment service, resolved lazily so a deployment without
      * one keeps working for text-only traffic.

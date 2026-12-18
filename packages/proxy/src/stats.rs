@@ -35,8 +35,14 @@ impl Bucket {
             .and_then(|model| pricing.get(model));
         if let Some(price) = model {
             let cache_price = price.cache_read_per_million.unwrap_or(price.input_per_million);
+            let (output_tokens, reasoning_tokens_billed) = match price.reasoning_per_million {
+                Some(_) => (output.saturating_sub(reasoning), reasoning),
+                None => (output, 0),
+            };
+            let reasoning_price = price.reasoning_per_million.unwrap_or(price.output_per_million);
             self.estimated_cost_usd += (input as f64 / 1_000_000.0) * price.input_per_million
-                + (output as f64 / 1_000_000.0) * price.output_per_million
+                + (output_tokens as f64 / 1_000_000.0) * price.output_per_million
+                + (reasoning_tokens_billed as f64 / 1_000_000.0) * reasoning_price
                 + (cache as f64 / 1_000_000.0) * cache_price;
         }
     }
@@ -139,6 +145,7 @@ mod tests {
                 input_per_million: 2.0,
                 output_per_million: 4.0,
                 cache_read_per_million: None,
+                reasoning_per_million: None,
             },
         );
         let summary = summarize_events_file_with_pricing(&path, &pricing).unwrap();

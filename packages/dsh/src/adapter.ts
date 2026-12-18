@@ -50,7 +50,7 @@ import {
   requiredImageOffload,
 } from '@deepseek-ai/dsh-llm'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import type { FailoverAccount } from './failover.js'
+import type { FailoverAccount, FailoverUsage } from './failover.js'
 import { llmFailure } from './llm-error.js'
 import type { RequestImages } from './protocol.js'
 import {
@@ -124,6 +124,8 @@ export interface CommandCodeGoAdapterOptions {
   onFailoverFailure?: (provider: string, model: string, accountId: string, error: unknown) => boolean
   /** Record a completed stream on the winning account. */
   onFailoverSuccess?: (provider: string, accountId: string) => void
+  /** Record token usage reported by a streamed turn. */
+  onUsage?: (provider: string, accountId: string, usage: FailoverUsage) => void
   /**
    * The durable attachment service, resolved lazily so a deployment without
    * one keeps working for text-only traffic.
@@ -357,7 +359,10 @@ export class CommandCodeGoAdapter extends LlmAdapter {
     if (candidates === undefined) {
       const connection = this.config.account(options.provider)
       const apiKey = await this.config.resolveApiKey(options.provider)
-      yield* this.streamAttempt(options, connection, apiKey)
+      for await (const chunk of this.streamAttempt(options, connection, apiKey)) {
+        if (chunk.type === 'usage') this.config.onUsage?.(options.provider, options.provider, chunk.usage)
+        yield chunk
+      }
       return
     }
     let lastError: unknown
@@ -377,6 +382,7 @@ export class CommandCodeGoAdapter extends LlmAdapter {
       try {
         for await (const chunk of this.streamAttempt(options, candidate.connection, apiKey)) {
           emitted = true
+          if (chunk.type === 'usage') this.config.onUsage?.(options.provider, candidate.id, chunk.usage)
           yield chunk
         }
         this.config.onFailoverSuccess?.(options.provider, candidate.id)

@@ -15,6 +15,7 @@ Command Code subscriptions have 5-hour and weekly windows and per-model plan gat
 | [`commandcode-fleet-opencode`](./packages/opencode) | OpenCode 2.x (incl. T3 Code's OpenCode driver) | ESM JS (no runtime deps) | Tested on OpenCode **2.5.1** |
 | [`commandcode-fleet-dsh`](./packages/dsh) | DeepSeek Harness `>=0.2.0-rc.2 <0.4.0` | TypeScript → Node | Validated on DSH **0.2.1-rc.2** (0.3 shims included) |
 | [`commandcode-fleet-proxy`](./packages/proxy) | Any Anthropic/OpenAI/Gemini/Ollama-compatible client (Claude Code, Codex, Cursor, Antigravity, Gemini CLI/SDK, Ollama, Pi, …) or Command Code CLI via native passthrough | Rust binary (`commandcode-fleet`) | Live-tested on Command Code Provider API; unit + mock integration tests |
+| [`commandcode-fleet-cli`](./packages/cli) | `npx commandcode-fleet-cli` launcher | Node wrapper downloading release binary | Release asset launcher |
 
 ---
 
@@ -385,7 +386,7 @@ Config (`~/.config/commandcode-fleet/proxy.json`):
 - `native_audit: true` / `COMMANDCODE_FLEET_NATIVE_AUDIT=1` logs every native request route policy.
 - Without a config file: `COMMANDCODE_API_KEYS="key1,key2"` or `COMMANDCODE_API_KEY`.
 - CLI flags: `--config <path>`, `--state <path>`, `--host`, `--port`, `--native-host`, `--native-port` (`0` disables), `--enable <list>`, `--disable <list>`, `--help`, `--version`; plus `warp [options] -- <command>` to launch a client with proxy env vars preconfigured.
-- Env: `COMMANDCODE_FLEET_PROXY_HOST`, `COMMANDCODE_FLEET_PROXY_PORT`, `COMMANDCODE_FLEET_NATIVE_HOST`, `COMMANDCODE_FLEET_NATIVE_PORT`, `COMMANDCODE_FLEET_FEATURES`, `COMMANDCODE_FLEET_CLIENT_TOKEN`, `COMMANDCODE_FLEET_NATIVE_AUDIT`, `COMMANDCODE_FLEET_EVENTS_LOG`, `COMMANDCODE_FLEET_STREAM_IDLE_TIMEOUT_SECS`, `COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS`, `COMMANDCODE_FLEET_STATE_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`.
+- Env: `COMMANDCODE_FLEET_PROXY_HOST`, `COMMANDCODE_FLEET_PROXY_PORT`, `COMMANDCODE_FLEET_NATIVE_HOST`, `COMMANDCODE_FLEET_NATIVE_PORT`, `COMMANDCODE_FLEET_FEATURES`, `COMMANDCODE_FLEET_CLIENT_TOKEN`, `COMMANDCODE_FLEET_NATIVE_AUDIT`, `COMMANDCODE_FLEET_EVENTS_LOG`, `COMMANDCODE_FLEET_EVENTS_MAX_BYTES`, `COMMANDCODE_FLEET_STREAM_IDLE_TIMEOUT_SECS`, `COMMANDCODE_FLEET_CLI_VERSION`, `COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS`, `COMMANDCODE_FLEET_STATE_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`.
 - State: `~/.cache/commandcode-fleet/proxy/state.json`.
 
 ### Feature switches
@@ -492,7 +493,7 @@ Cursor / custom OpenAI providers: base URL `http://127.0.0.1:8787/v1`, any non-e
 - **CLI**: `commandcode-fleet status|accounts|usage|metrics|doctor|stats|init`, `use|enable|disable|reset <account-id>`, `warp --auto-start -- <client>` (starts the daemon if unreachable), `--url` / `--token` overrides.
 - **Offline stats**: usage events append to `~/.cache/commandcode-fleet/proxy/events.jsonl` (toggle `events_log` / `COMMANDCODE_FLEET_EVENTS_LOG`); `commandcode-fleet stats [--file …] [--json]` aggregates by account/model/mode and computes optional costs from config `pricing`.
 - **Routing upgrades**: session affinity (`x-session-id` / `x-conversation-id` / `x-fleet-session` headers or JSON `session_id`/`sessionId`/`conversation_id`, 24h TTL), per-account `models` allowlists, and model-scoped `MODEL_NOT_IN_PLAN` blocks. Inbound `gzip`/`deflate`/`zstd` request bodies are decoded; WebSocket upgrade attempts return HTTP 426; `stream_idle_timeout_secs` bounds idle upstream reads.
-- **Packaging**: root `Dockerfile` + `docker-compose.yml`; service templates in `packaging/systemd/commandcode-fleet.service` and `packaging/launchd/com.hongkongkiwi.commandcode-fleet.plist`; release workflow publishes native binaries for Linux, macOS (x86_64/arm64) and Windows alongside npm/crate releases.
+- **Packaging**: root `Dockerfile` + `docker-compose.yml`; service templates in `packaging/systemd/commandcode-fleet.service` and `packaging/launchd/com.hongkongkiwi.commandcode-fleet.plist`; Homebrew formula template at `packaging/homebrew/commandcode-fleet.rb`; `npx commandcode-fleet-cli` launcher package; release workflow publishes native binaries for Linux, macOS (x86_64/arm64) and Windows alongside npm/crate releases.
 
 ### Scope & limitations
 
@@ -541,8 +542,9 @@ Per-account overrides: `displayName`, `apiKeyEnv`, `baseURL`, `maxTokens`, `defa
 | `native_audit` | boolean | `false` | Log native request method/path → route policy. |
 | `client_token` / `client_token_env` | string | unset | Optional token required on proxy endpoints except health/dashboard; prefer env. |
 | `events_log` | boolean | `true` | Append per-request usage events to `events.jsonl` for offline `stats`. |
+| `events_max_bytes` | number | `10485760` | Rotate `events.jsonl` to `.1` once it exceeds this size (`0` disables). |
 | `stream_idle_timeout_secs` | number | `300` | Upstream read/stream idle timeout (`0` disables). |
-| `pricing` | object | `{}` | Optional per-model USD per-million pricing used by `stats` cost estimates. |
+| `pricing` | object | `{}` | Optional per-model USD per-million pricing (`input_per_million`, `output_per_million`, optional `cache_read_per_million`, `reasoning_per_million`) used by `stats` cost estimates. |
 | `accounts[].models` | array | `[]` (all) | Optional per-account model allowlist for plan/model-aware routing. |
 | `accounts[].apiKeyFile` | path | unset | Read an account key from a file (supports `~/`), alternative to `apiKeyEnv`. |
 

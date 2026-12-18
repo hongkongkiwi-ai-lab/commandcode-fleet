@@ -40,7 +40,7 @@ Example profile patch (`~/.dsh/profiles/web/cordis.patch.yml`):
 
 ## State
 
-`~/.cache/commandcode-fleet/dsh/state.json` (override with `COMMANDCODE_FLEET_STATE_DIR`). Remove an entry or the file to re-enable a permission-disabled account.
+`~/.cache/commandcode-fleet/dsh/state.json` (override with `COMMANDCODE_FLEET_STATE_DIR`). Also stores per-account usage totals reported by streamed turns. Remove an entry or the file to re-enable a permission-disabled account.
 
 ## Development
 

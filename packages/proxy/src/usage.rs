@@ -273,10 +273,12 @@ impl Drop for UsageTapStream {
 pub async fn poll_usage_once(config: &Config, pool: &Pool, client: &reqwest::Client) {
     let url = format!("{}/v1/usage/summary", config.base_url);
     for account in &config.accounts {
-        let request = client
-            .get(&url)
-            .bearer_auth(&account.api_key)
-            .timeout(Duration::from_secs(30));
+        let request = crate::cli_headers::apply(
+            client
+                .get(&url)
+                .bearer_auth(&account.api_key)
+                .timeout(Duration::from_secs(30)),
+        );
         match request.send().await {
             Ok(response) if response.status().is_success() => {
                 if let Ok(summary) = response.json::<Value>().await {

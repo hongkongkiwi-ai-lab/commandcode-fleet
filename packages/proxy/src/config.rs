@@ -135,6 +135,8 @@ pub struct Config {
     pub native_audit: bool,
     /// Append per-request usage events beside the state file (`events.jsonl`).
     pub events_log: bool,
+    /// Rotate `events.jsonl` once it grows past this many bytes (0 = no rotation).
+    pub events_max_bytes: u64,
     /// Upstream read/stream idle timeout in seconds (0 disables).
     pub stream_idle_timeout_secs: u64,
     /// Optional per-model pricing in USD per million tokens for cost estimates.
@@ -149,6 +151,8 @@ pub struct ModelPrice {
     pub output_per_million: f64,
     #[serde(default, alias = "cacheReadPerMillion")]
     pub cache_read_per_million: Option<f64>,
+    #[serde(default, alias = "reasoningPerMillion")]
+    pub reasoning_per_million: Option<f64>,
 }
 
 impl Config {
@@ -218,6 +222,8 @@ struct FileConfig {
     native_audit: Option<bool>,
     #[serde(default, alias = "eventsLog")]
     events_log: Option<bool>,
+    #[serde(default, alias = "eventsMaxBytes")]
+    events_max_bytes: Option<u64>,
     #[serde(default, alias = "streamIdleTimeoutSecs")]
     stream_idle_timeout_secs: Option<u64>,
     #[serde(default)]
@@ -478,6 +484,11 @@ impl Config {
             .map(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
             .or(file.events_log)
             .unwrap_or(true);
+        let events_max_bytes = env::var("COMMANDCODE_FLEET_EVENTS_MAX_BYTES")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .or(file.events_max_bytes)
+            .unwrap_or(10 * 1024 * 1024);
         let stream_idle_timeout_secs = env::var("COMMANDCODE_FLEET_STREAM_IDLE_TIMEOUT_SECS")
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
@@ -509,6 +520,7 @@ impl Config {
             client_token,
             native_audit,
             events_log,
+            events_max_bytes,
             stream_idle_timeout_secs,
             pricing,
         })
@@ -546,8 +558,9 @@ mod tests {
                 "model_map": {"client-model": "upstream-model"},
                 "client_token": "secret",
                 "native_audit": true,
+                "events_max_bytes": 12345,
                 "stream_idle_timeout_secs": 45,
-                "pricing": {"upstream-model": {"input_per_million": 1.5, "output_per_million": 4.0}},
+                "pricing": {"upstream-model": {"input_per_million": 1.5, "output_per_million": 4.0, "reasoning_per_million": 6.0}},
                 "accounts": [{"id": "main", "apiKey": "key", "models": ["upstream-model"]}]
             }"#,
         )
@@ -562,8 +575,10 @@ mod tests {
         assert_eq!(config.client_token.as_deref(), Some("secret"));
         assert!(config.native_audit);
         assert!(config.events_log);
+        assert_eq!(config.events_max_bytes, 12345);
         assert_eq!(config.stream_idle_timeout_secs, 45);
         assert_eq!(config.pricing["upstream-model"].input_per_million, 1.5);
+        assert_eq!(config.pricing["upstream-model"].reasoning_per_million, Some(6.0));
         assert_eq!(config.account_ids_for_model("upstream-model"), vec!["main"]);
         assert!(config.account_ids_for_model("other-model").is_empty());
     }
