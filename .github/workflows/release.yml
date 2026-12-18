@@ -18,11 +18,11 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with:
           version: 11
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -48,7 +48,7 @@ jobs:
       run:
         working-directory: packages/proxy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked
       - name: Publish crate
@@ -80,7 +80,7 @@ jobs:
           - os: windows-latest
             asset: commandcode-fleet-windows-x86_64.zip
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -104,7 +104,7 @@ jobs:
           Set-Content -Path "${{ matrix.asset }}.sha256" -Value "$hash  ${{ matrix.asset }}" -Encoding ascii
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Move-Item "${{ matrix.asset }}" "${{ matrix.asset }}.sha256" dist/
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
