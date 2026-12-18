@@ -360,6 +360,8 @@ Config (`~/.config/commandcode-fleet/proxy.json`):
   "port": 8787,
   "native_host": "127.0.0.1",
   "native_port": 8788,
+  "mitm_host": "127.0.0.1",
+  "mitm_port": 0,
   "http1": false,
   "features": {
     "anthropic": true,
@@ -368,7 +370,8 @@ Config (`~/.config/commandcode-fleet/proxy.json`):
     "ollama": true,
     "native": true,
     "usage": true,
-    "usage_poll": false
+    "usage_poll": false,
+    "mitm": false
   },
   "usage_poll_interval_secs": 300,
   "model_map": { "gemini-cli-alias": "your-command-code-model-id" },
@@ -384,10 +387,11 @@ Config (`~/.config/commandcode-fleet/proxy.json`):
 - Optional `client_token_env` / `client_token` / `COMMANDCODE_FLEET_CLIENT_TOKEN` requires a token on proxy endpoints (health and dashboard stay public); see [`packages/proxy/README.md`](./packages/proxy/README.md).
 - `model_map` maps client model IDs to upstream Command Code model IDs on protocol endpoints (not native passthrough).
 - `native_audit: true` / `COMMANDCODE_FLEET_NATIVE_AUDIT=1` logs every native request route policy.
-- Without a config file: `COMMANDCODE_API_KEYS="key1,key2"` or `COMMANDCODE_API_KEY`.
-- CLI flags: `--config <path>`, `--state <path>`, `--host`, `--port`, `--native-host`, `--native-port` (`0` disables), `--enable <list>`, `--disable <list>`, `--help`, `--version`; plus `warp [options] -- <command>` to launch a client with proxy env vars preconfigured.
-- Env: `COMMANDCODE_FLEET_PROXY_HOST`, `COMMANDCODE_FLEET_PROXY_PORT`, `COMMANDCODE_FLEET_NATIVE_HOST`, `COMMANDCODE_FLEET_NATIVE_PORT`, `COMMANDCODE_FLEET_FEATURES`, `COMMANDCODE_FLEET_CLIENT_TOKEN`, `COMMANDCODE_FLEET_NATIVE_AUDIT`, `COMMANDCODE_FLEET_EVENTS_LOG`, `COMMANDCODE_FLEET_EVENTS_MAX_BYTES`, `COMMANDCODE_FLEET_STREAM_IDLE_TIMEOUT_SECS`, `COMMANDCODE_FLEET_CLI_VERSION`, `COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS`, `COMMANDCODE_FLEET_STATE_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`.
-- State: `~/.cache/commandcode-fleet/proxy/state.json`.
+- Without a config file: `COMMANDCODE_API_KEYS="key1,key2"`, `COMMANDCODE_API_KEY`, or the Command Code CLI variable `COMMAND_CODE_API_KEY`.
+- CLI flags: `--config <path>`, `--state <path>`, `--host`, `--port`, `--native-host`, `--native-port` (`0` disables), `--mitm-host`, `--mitm-port` (`0` disables; use `443` or `8443` with `--enable mitm`), `--enable <list>`, `--disable <list>`, `--help`, `--version`; plus `warp [options] -- <command>` to launch a client with proxy env vars preconfigured.
+- Env: `COMMANDCODE_FLEET_PROXY_HOST`, `COMMANDCODE_FLEET_PROXY_PORT`, `COMMANDCODE_FLEET_NATIVE_HOST`, `COMMANDCODE_FLEET_NATIVE_PORT`, `COMMANDCODE_FLEET_MITM_HOST`, `COMMANDCODE_FLEET_MITM_PORT`, `COMMANDCODE_FLEET_FEATURES`, `COMMANDCODE_FLEET_CLIENT_TOKEN`, `COMMANDCODE_FLEET_NATIVE_AUDIT`, `COMMANDCODE_FLEET_EVENTS_LOG`, `COMMANDCODE_FLEET_EVENTS_MAX_BYTES`, `COMMANDCODE_FLEET_STREAM_IDLE_TIMEOUT_SECS`, `COMMANDCODE_FLEET_CLI_VERSION`, `COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS`, `COMMANDCODE_FLEET_STATE_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`.
+- State: `~/.cache/commandcode-fleet/proxy/state.json`; local MITM CA: `~/.cache/commandcode-fleet/proxy/ca/ca.pem`.
+- `commandcode-fleet ca` creates/prints the local CA and platform trust commands; `setup command-code-desktop` prints the `/etc/hosts`, trust, and `--enable mitm --mitm-port 443` launch commands. `setup opencode --write` and `setup command-code-byok --write` register native providers automatically (first-party OpenCode `provider` config / Command Code `~/.commandcode/providers.json`).
 
 ### Feature switches
 
@@ -400,6 +404,7 @@ Config (`~/.config/commandcode-fleet/proxy.json`):
 | `native` | `true` | Native catch-all passthrough listener on `native_port` (default `8788`; `0` disables) |
 | `usage` | `true` | Per-account usage ledger (recorded from responses) + `GET /usage` |
 | `usage_poll` | `false` | Background polling of `/v1/usage/summary` per account into `GET /usage` |
+| `mitm` | `false` | Local CA + HTTPS interception listener on `mitm_port` (default `0`; disabled) for hardcoded desktop clients |
 | `all` | — | Convenience alias in `--enable` / `--disable` / env feature lists |
 
 Config uses `features.<name>`; `COMMANDCODE_FLEET_FEATURES=openai,gemini,usage` sets the exact enabled set; `--enable` / `--disable` apply after config and env. Disabled protocol groups return 404; disabled `usage` removes `GET /usage`; disabled `native` does not start the second listener. `GET /healthz` remains available on the protocol port.
@@ -453,7 +458,7 @@ The native listener forwards any method/path/query/header/body to `base_url + pa
 | Side-effect / telemetry | `/v1/share/*`, `/v1/fingerprint/*`, `/v1/lifecycle-events`, `/v1/telemetry/*`, `/v1/taste/*`, `/v1/artifacts`, `/v1/sandbox/*`, `/v1/web-search`, `/v1/web-fetch` | Current account | No retry/replay |
 | Other | any other path | Current account | No retry/replay |
 
-Native health: `GET /__proxy/healthz`. `native_audit: true` logs every native request method/path → policy. Desktop/hardcoded Command Code builds would require DNS + trusted local CA TLS interception, which is out of scope.
+Native health: `GET /__proxy/healthz`. `native_audit: true` logs every native request method/path → policy. Desktop/hardcoded Command Code builds can use the built-in HTTPS interception listener: run `commandcode-fleet ca`, add `127.0.0.1 api.commandcode.ai` to `/etc/hosts`, trust the local CA, then start with `--enable mitm --mitm-port 443` (or `8443` + a port redirect). `setup command-code-desktop` prints the full sequence. The listener terminates TLS (HTTP/1.1 + HTTP/2) with a leaf cert for `api.commandcode.ai` / `*.commandcode.ai` and feeds decrypted requests through the same native passthrough route policy and credential swap. Without TLS interception, use the native BYOK provider route (`setup command-code-byok --write`).
 
 `warp` sets the proxy environment variables for a child client (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `OLLAMA_HOST`, Gemini base URL vars, `COMMANDCODE_SANDBOX`/`COMMANDCODE_API_URL`, placeholder credentials or client token) so `commandcode-fleet warp -- claude|codex|gemini|ollama|command-code` works without manual env setup.
 
@@ -476,6 +481,10 @@ OPENAI_BASE_URL=http://127.0.0.1:8787/v1 OPENAI_API_KEY=dummy codex
 # Command Code CLI (native passthrough)
 COMMANDCODE_SANDBOX=true COMMANDCODE_API_URL=http://127.0.0.1:8788 COMMANDCODE_API_KEY=dummy command-code
 
+# Native provider registration without URL rewriting:
+commandcode-fleet setup opencode --write          # OpenCode provider config (~/.config/opencode/opencode.json)
+commandcode-fleet setup command-code-byok --write # Command Code BYOK (~/.commandcode/providers.json)
+
 # Warp launcher sets all client env vars automatically:
 commandcode-fleet warp -- claude
 commandcode-fleet warp -- codex
@@ -490,8 +499,9 @@ Cursor / custom OpenAI providers: base URL `http://127.0.0.1:8787/v1`, any non-e
 ### Management API, CLI, observability & packaging
 
 - **Admin API** (protected by `client_token` when configured): `GET /api/status`, `GET /api/accounts`, `GET /api/usage`, `POST /api/accounts/{id}/use|enable|disable|reset`, `POST /api/accounts/reset`, `POST /api/reload`, `GET /metrics` (Prometheus text exposition). `SIGHUP` or `/api/reload` re-reads config/accounts/credentials/model map/pricing/client token; listen ports and feature switches require restart.
-- **CLI**: `commandcode-fleet status|accounts|usage|metrics|doctor|stats|init`, `use|enable|disable|reset <account-id>`, `setup <opencode|dsh|command-code|claude|codex|gemini|ollama>`, `doctor --live` (upstream auth + models catalog + usage summary), `warp --auto-start -- <client>` (starts the daemon if unreachable), `--url` / `--token` overrides.
-- **Credential refresh & usage details**: env/file/CLI-auth account keys are re-resolved per request; `GET /usage` includes per-model totals; streaming responses peek the first event so pre-output errors fail over to another account with buffered bytes replayed.
+- **CLI**: `commandcode-fleet status|accounts|usage|metrics|doctor|stats|init|ca`, `use|enable|disable|reset <account-id>`, `setup <opencode|dsh|command-code|command-code-byok|command-code-desktop|claude|codex|gemini|ollama>` (`--write` merges generated OpenCode/BYOK config; `--file` overrides the destination), `doctor --live` (upstream auth + models catalog + usage summary), `warp --auto-start -- <client>` (starts the daemon if unreachable), `--url` / `--token` overrides.
+- **Native provider registration**: described Command Code auth stores an API key only (confirmed in the CLI bundle: no refresh token or OAuth refresh endpoint), so key refresh is per-request re-resolution of env/file/CLI-auth sources (`~/.commandcode/auth.json` `apiKey` included). OpenCode 2.5.1 native custom providers are supported via `setup opencode --write` (verified with `opencode --standalone models`); Command Code BYOK via `setup command-code-byok --write`; desktop hardcoded TLS traffic via `features.mitm` + `commandcode-fleet ca`.
+- **Credential refresh & usage details**: env/file/CLI-auth account keys are re-resolved per request (`COMMAND_CODE_API_KEY` also accepted when no config file is used); `GET /usage` includes per-model totals; streaming responses peek the first event so pre-output errors fail over to another account with buffered bytes replayed.
 - **Offline stats**: usage events append to `~/.cache/commandcode-fleet/proxy/events.jsonl` (toggle `events_log` / `COMMANDCODE_FLEET_EVENTS_LOG`); `commandcode-fleet stats [--file …] [--json]` aggregates by account/model/mode and computes optional costs from config `pricing`.
 - **Routing upgrades**: session affinity (`x-session-id` / `x-conversation-id` / `x-fleet-session` headers or JSON `session_id`/`sessionId`/`conversation_id`, 24h TTL), per-account `models` allowlists, and model-scoped `MODEL_NOT_IN_PLAN` blocks. Inbound `gzip`/`deflate`/`zstd` request bodies are decoded; WebSocket upgrade attempts return HTTP 426; `stream_idle_timeout_secs` bounds idle upstream reads.
 - **Packaging**: root `Dockerfile` + `docker-compose.yml` (Docker build in CI); service templates in `packaging/systemd/commandcode-fleet.service` and `packaging/launchd/com.hongkongkiwi.commandcode-fleet.plist`; Homebrew formula template at `packaging/homebrew/commandcode-fleet.rb`; `npx commandcode-fleet-cli` launcher package; release workflow publishes native binaries with SHA-256 checksums for Linux, macOS (x86_64/arm64) and Windows alongside npm/crate releases.
@@ -499,8 +509,8 @@ Cursor / custom OpenAI providers: base URL `http://127.0.0.1:8787/v1`, any non-e
 ### Scope & limitations
 
 - **Provider API accounts only for protocol endpoints.** The provider port forwards to `/provider/v1/...`. A Go-only plan returns `403 upgrade_required`, surfaced unchanged and not treated as a failure (use the OpenCode/DSH plugins or route Command Code CLI through the native listener for `/alpha/generate`).
-- Embeddings and `messages/count_tokens` require upstream Provider API support; Gemini `countTokens` is approximate. Gemini `streamGenerateContent` without `alt=sse` returns a complete JSON array after completion, while `alt=sse` streams incrementally.
-- Binds `127.0.0.1:8787` and `127.0.0.1:8788` with **no client auth** by default (`client_token_env` / `COMMANDCODE_FLEET_CLIENT_TOKEN` enables token auth); don't expose them publicly.
+- Live verification with a real Command Code account confirmed: `GET /provider/v1/models`, `GET /v1/usage/summary`, OpenAI-compatible `POST /provider/v1/chat/completions` (tools + non-stream + up-to-date streaming), and the `/provider/v1/messages` route. Plan availability varies per model/account; this account's Anthropic-only models returned permission 403 with no charge. Upstream currently returns **404** for `/provider/v1/embeddings` and `/provider/v1/messages/count_tokens`, so protocol endpoints forward that 404; Gemini `countTokens` is a local approximate estimate. `streamGenerateContent` without `alt=sse` returns a complete JSON array after completion, while `alt=sse` streams incrementally.
+- Binds `127.0.0.1:8787` and `127.0.0.1:8788` with **no client auth** by default (`client_token_env` / `COMMANDCODE_FLEET_CLIENT_TOKEN` enables token auth); don't expose them publicly. `features.mitm` is off and `mitm_port` is `0` by default; when enabled, the listener uses the local CA generated under the state cache and still requires the client host mapping + CA trust (and root/port redirect for port 443).
 - Streaming is forwarded chunk-by-chunk; mid-stream upstream errors end the client stream (no replay after output).
 
 ---
@@ -584,8 +594,8 @@ commandcode-fleet/
 │   └── proxy/                 # Rust proxy binary + library
 │       ├── Cargo.toml
 │       ├── README.md          # full proxy modes/endpoint/feature reference
-│       ├── src/               # config, classify, pool, usage, server, gemini, ollama, native, main
-│       └── tests/proxy.rs
+│       ├── src/               # config, classify, pool, usage, server, gemini, ollama, native, mitm, stream_guard, main
+│       └── tests/             # proxy integration tests + env-gated live endpoint checks
 ├── .github/
 │   ├── workflows/ci.yml       # Node 22/24 + Rust fmt/clippy/test
 │   ├── workflows/release.yml  # tag-driven npm + cargo publish
@@ -639,9 +649,9 @@ pnpm proxy:build      # cargo build --release
 
 | Target | Version | Validation |
 |---|---|---|
-| OpenCode | 2.5.1 | Live plugin load + Command Code request; sticky quota rotation; 403 permission disable; `commandcode_failover` tool; clean model names in OpenCode and T3 Code; multi-provider hooks (`commandcode`, `deepseek`) register cleanly. |
+| OpenCode | 2.5.1 | Live plugin load + Command Code request; sticky quota rotation; 403 permission disable; `commandcode_failover` tool; clean model names in OpenCode and T3 Code; multi-provider hooks register cleanly. Native provider config writer verified via `opencode --standalone models` (102 `commandcode-fleet/*` models). |
 | DSH | 0.2.1-rc.2 | Installs into an isolated profile, appears in `--dump-config` / `--dump-config-schema`, module imports cleanly, build + config/failover unit tests pass. DSH 0.3 has runtime shims and a widened peer range; not live-tested. |
-| Rust proxy | Command Code Provider API | `cargo test` (classifier/pool/usage/route-policy unit tests + mock-upstream integration tests for failover, usage, Gemini, Ollama, native passthrough, feature toggles) plus env-gated live checks (`COMMANDCODE_FLEET_LIVE=1 cargo test --test live`) for models, usage summary, chat/tools, and streams. |
+| Rust proxy | Command Code Provider API | `cargo test` (classifier/pool/usage/route-policy/TLS listener + mock-upstream integration tests for failover, usage, Gemini, Ollama, native passthrough, feature toggles) plus env-gated live checks (`COMMANDCODE_FLEET_LIVE=1 cargo test --test live`) confirming models, usage summary, chat/tools, streaming, and live HTTPS-interception `/v1/whoami` credential swap over HTTP/2 and HTTP/1.1. |
 | CI | Node 22 / 24, Rust stable | All checks in `.github/workflows/ci.yml`. |
 
 ---
@@ -662,11 +672,12 @@ pnpm proxy:build      # cargo build --release
 | Proxy: all accounts cooling down | Check `/healthz`; either wait for reset or delete the proxy state file to reset. |
 | Proxy: endpoint returns 404 | Its feature group is disabled (`features.*`, `COMMANDCODE_FLEET_FEATURES`, `--disable`). Check `GET /healthz` `features`. |
 | Proxy: native listener not running | `features.native` must be true and `native_port` non-zero (`--native-port 0` or `COMMANDCODE_FLEET_NATIVE_PORT=0` disables it). Check `/__proxy/healthz`. |
+| Proxy: HTTPS interception disabled / TLS fails | Enable `mitm` and set a port (`--enable mitm --mitm-port 443`; `0` disables), map `api.commandcode.ai` to `127.0.0.1`, and trust `~/.cache/commandcode-fleet/proxy/ca/ca.pem` (run `commandcode-fleet ca` / `setup command-code-desktop`). Use a port redirect if not running as root. |
 | Proxy: Command Code CLI ignores `COMMANDCODE_API_URL` | The CLI bundle only honors the override with `COMMANDCODE_SANDBOX=true`; also provide a dummy `COMMANDCODE_API_KEY` if it refuses to start without credentials. |
 | Proxy: `/usage` empty | `features.usage` must be enabled; usage is recorded from successful generation responses. Enable `features.usage_poll` to also capture `/v1/usage/summary` snapshots. |
 | Proxy: management CLI fails | Run `commandcode-fleet doctor` (add `--live` to check upstream auth/catalog/usage); pass `--token` (or set `COMMANDCODE_FLEET_CLIENT_TOKEN`) when client auth is enabled; use `--url` for a custom port. |
 | Proxy: config changes not applied | Use `SIGHUP` or `POST /api/reload` for accounts/model map/token/pricing/event settings; listen ports and feature switches require restart. File/env/CLI-auth keys refresh per request automatically. |
-| OpenCode: need proxy config snippet | Run `commandcode-fleet setup opencode`; likewise `setup dsh|command-code|claude|codex|gemini|ollama`. |
+| OpenCode: need proxy config snippet | Run `commandcode-fleet setup opencode`; add `--write` to register the native `commandcode-fleet` provider and 102 OpenAI-compatible models directly in config. Likewise `setup dsh|command-code|command-code-byok|command-code-desktop|claude|codex|gemini|ollama`. |
 | Proxy: request rejected with 426 | WebSocket delta mode is unsupported; configure the client for full-context HTTP/SSE requests. |
 | Both: requests still hit the same account after quota | Confirm the upstream returns a quota/429 error (not a 400); check the state file to see the classification. |
 

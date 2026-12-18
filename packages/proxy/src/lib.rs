@@ -7,6 +7,7 @@ pub mod cli_headers;
 pub mod config;
 pub mod gemini;
 pub mod http_body;
+pub mod mitm;
 pub mod native;
 pub mod ollama;
 pub mod pool;

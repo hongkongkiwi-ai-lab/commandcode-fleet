@@ -119,6 +119,9 @@ pub struct Features {
     /// Optional background polling of `/v1/usage/summary` per account.
     #[serde(default = "default_false", alias = "usagePoll")]
     pub usage_poll: bool,
+    /// Local CA + HTTPS interception listener for hardcoded Command Code desktop builds.
+    #[serde(default = "default_false")]
+    pub mitm: bool,
 }
 
 impl Default for Features {
@@ -131,6 +134,7 @@ impl Default for Features {
             native: true,
             usage: true,
             usage_poll: false,
+            mitm: false,
         }
     }
 }
@@ -145,6 +149,7 @@ impl Features {
             native: false,
             usage: false,
             usage_poll: false,
+            mitm: false,
         }
     }
 
@@ -158,6 +163,7 @@ impl Features {
             "native" => self.native = enabled,
             "usage" => self.usage = enabled,
             "usage_poll" | "poll" => self.usage_poll = enabled,
+            "mitm" | "tls" => self.mitm = enabled,
             "all" => {
                 self.anthropic = enabled;
                 self.openai = enabled;
@@ -166,10 +172,11 @@ impl Features {
                 self.native = enabled;
                 self.usage = enabled;
                 self.usage_poll = enabled;
+                self.mitm = enabled;
             }
             other => {
                 return Err(format!(
-                "unknown feature: {other} (valid: anthropic, openai, gemini, ollama, native, usage, usage_poll, all)"
+                "unknown feature: {other} (valid: anthropic, openai, gemini, ollama, native, usage, usage_poll, mitm, all)"
             ))
             }
         }
@@ -187,6 +194,8 @@ pub struct Config {
     pub features: Features,
     pub native_host: String,
     pub native_port: u16,
+    pub mitm_host: String,
+    pub mitm_port: u16,
     pub usage_poll_interval_secs: u64,
     /// Client model id → upstream Command Code model id for protocol endpoints.
     pub model_map: HashMap<String, String>,
@@ -271,6 +280,10 @@ struct FileConfig {
     native_host: Option<String>,
     #[serde(default, alias = "nativePort")]
     native_port: Option<u16>,
+    #[serde(default, alias = "mitmHost")]
+    mitm_host: Option<String>,
+    #[serde(default, alias = "mitmPort")]
+    mitm_port: Option<u16>,
     #[serde(default, alias = "usagePollIntervalSecs")]
     usage_poll_interval_secs: Option<u64>,
     #[serde(default, alias = "modelMap")]
@@ -367,16 +380,18 @@ fn env_accounts() -> Vec<AccountConfig> {
             return entries;
         }
     }
-    if let Ok(key) = env::var("COMMANDCODE_API_KEY") {
-        if !key.trim().is_empty() {
-            return vec![AccountConfig {
-                id: "main".to_string(),
-                label: Some("Command Code".to_string()),
-                api_key: Some(key),
-                api_key_env: None,
-                api_key_file: None,
-                models: Vec::new(),
-            }];
+    for env_name in ["COMMANDCODE_API_KEY", "COMMAND_CODE_API_KEY"] {
+        if let Ok(key) = env::var(env_name) {
+            if !key.trim().is_empty() {
+                return vec![AccountConfig {
+                    id: "main".to_string(),
+                    label: Some("Command Code".to_string()),
+                    api_key: Some(key),
+                    api_key_env: None,
+                    api_key_file: None,
+                    models: Vec::new(),
+                }];
+            }
         }
     }
     Vec::new()
@@ -479,6 +494,16 @@ impl Config {
             .and_then(|value| value.parse::<u16>().ok())
             .or(file.native_port)
             .unwrap_or(8788);
+        let mitm_host = env::var("COMMANDCODE_FLEET_MITM_HOST")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or(file.mitm_host)
+            .unwrap_or_else(|| host.clone());
+        let mitm_port = env::var("COMMANDCODE_FLEET_MITM_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .or(file.mitm_port)
+            .unwrap_or(0);
         let usage_poll_interval_secs = env::var("COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS")
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
@@ -552,6 +577,8 @@ impl Config {
             features,
             native_host,
             native_port,
+            mitm_host,
+            mitm_port,
             usage_poll_interval_secs,
             model_map,
             client_token,

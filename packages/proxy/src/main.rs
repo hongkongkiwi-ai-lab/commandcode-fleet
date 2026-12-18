@@ -1,26 +1,27 @@
 use std::env;
+use std::fs;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use commandcode_fleet_proxy::config::{default_config_path, default_state_path, Config};
+use commandcode_fleet_proxy::config::{default_config_path, default_state_path, home_dir, Config};
 use commandcode_fleet_proxy::pool::Pool;
 use commandcode_fleet_proxy::server::{app, AppState};
-use commandcode_fleet_proxy::{native, stats, usage};
+use commandcode_fleet_proxy::{mitm, native, stats, usage};
 use serde_json::{json, Value};
 
 fn print_help() {
     println!(
         "commandcode-fleet {}\n\n\
 Local multi-account Command Code provider + proxy.\n\n\
-Usage:\n  commandcode-fleet [options]\n  commandcode-fleet warp [options] -- <command> [args...]\n  commandcode-fleet status|accounts|usage|metrics|doctor [options]\n  commandcode-fleet use|enable|disable|reset <account-id> [options]\n  commandcode-fleet stats [--file <events.jsonl>] [--json]\n  commandcode-fleet init [config-path] [--force]\n  commandcode-fleet setup <opencode|dsh|command-code|claude|codex|gemini|ollama> [--config <path>]\n\n\
-Server options:\n  --config <path>        Config JSON (default ~/.config/commandcode-fleet/proxy.json)\n  --state <path>         State JSON (default ~/.cache/commandcode-fleet/proxy/state.json)\n  --host <host>          Override protocol listen host\n  --port <port>          Override protocol listen port (default 8787)\n  --native-host <host>   Override native passthrough listen host (default protocol host)\n  --native-port <port>   Native passthrough port (default 8788; 0 disables)\n  --enable <features>    Enable comma-separated features (applies after config/env)\n  --disable <features>   Disable comma-separated features\n  -h, --help             Show this help\n  -V, --version          Show version\n\n\
+Usage:\n  commandcode-fleet [options]\n  commandcode-fleet warp [options] -- <command> [args...]\n  commandcode-fleet status|accounts|usage|metrics|doctor [options]\n  commandcode-fleet use|enable|disable|reset <account-id> [options]\n  commandcode-fleet stats [--file <events.jsonl>] [--json]\n  commandcode-fleet init [config-path] [--force]\n  commandcode-fleet ca\n  commandcode-fleet setup <opencode|dsh|command-code|command-code-byok|command-code-desktop|claude|codex|gemini|ollama> [--write] [--file <path>] [--config <path>]\n\n\
+Server options:\n  --config <path>        Config JSON (default ~/.config/commandcode-fleet/proxy.json)\n  --state <path>         State JSON (default ~/.cache/commandcode-fleet/proxy/state.json)\n  --host <host>          Override protocol listen host\n  --port <port>          Override protocol listen port (default 8787)\n  --native-host <host>   Override native passthrough listen host (default protocol host)\n  --native-port <port>   Native passthrough port (default 8788; 0 disables)\n  --mitm-host <host>     HTTPS interception listen host (default protocol host)\n  --mitm-port <port>     HTTPS interception port (0 disables; default 0; usually 443 or 8443)\n  --enable <features>    Enable comma-separated features (applies after config/env)\n  --disable <features>   Disable comma-separated features\n  -h, --help             Show this help\n  -V, --version          Show version\n\n\
 Warp options:\n  --config <path>        Config JSON used to resolve listen ports\n  --protocol-url <url>   Override protocol URL passed to the child client\n  --native-url <url>     Override native URL passed to the child client\n  --auto-start           Start the proxy daemon when it is not reachable\n  -- <command> [args...] Run a client with proxy environment variables\n\n\
-Management options:\n  --config <path>        Config JSON used to resolve the local proxy URL\n  --url <url>            Proxy protocol URL (default from config or http://127.0.0.1:8787)\n  --token <token>        Client token (default from config/env)\n  --live                 For doctor: verify upstream auth, models, and usage summary\n\n\
-Features:\n  anthropic  POST /v1/messages, /v1/messages/count_tokens\n  openai     POST /v1/chat/completions, /v1/responses, /v1/embeddings, GET /v1/models\n  gemini     POST /v1beta/models/{{model}}:generateContent / :streamGenerateContent, GET /v1beta/models\n  ollama     POST /api/chat, /api/generate, /api/embed, /api/embeddings, /api/show, GET /api/tags\n  native     Transparent Command Code passthrough listener\n  usage      Per-account usage ledger + GET /usage\n  usage_poll Background /v1/usage/summary polling\n  all        Every feature\n\n\
-Environment:\n  COMMANDCODE_API_KEYS / COMMANDCODE_API_KEY   Keys when no config file is used\n  COMMANDCODE_FLEET_PROXY_HOST / _PORT          Protocol listener\n  COMMANDCODE_FLEET_NATIVE_HOST / _PORT         Native listener\n  COMMANDCODE_FLEET_FEATURES                    Comma-separated enabled feature set\n  COMMANDCODE_FLEET_CLIENT_TOKEN                Require this token on proxy endpoints\n  COMMANDCODE_FLEET_NATIVE_AUDIT                Log native route policies (1/true)\n  COMMANDCODE_FLEET_EVENTS_LOG                  Append usage events (default true)\n  COMMANDCODE_FLEET_STATE_DIR                   Override cache state root\n  COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS    Usage poll interval (default 300)\n  XDG_CACHE_HOME / XDG_CONFIG_HOME",
+Management options:\n  --config <path>        Config JSON used to resolve the local proxy URL\n  --url <url>            Proxy protocol URL (default from config or http://127.0.0.1:8787)\n  --token <token>        Client token (default from config/env)\n  --live                 For doctor: verify upstream auth, models, and usage summary\n  --write                For setup: merge generated config into the client config file\n  --file <path>          For setup: explicit output config path\n\n\
+Features:\n  anthropic  POST /v1/messages, /v1/messages/count_tokens\n  openai     POST /v1/chat/completions, /v1/responses, /v1/embeddings, GET /v1/models\n  gemini     POST /v1beta/models/{{model}}:generateContent / :streamGenerateContent, GET /v1beta/models\n  ollama     POST /api/chat, /api/generate, /api/embed, /api/embeddings, /api/show, GET /api/tags\n  native     Transparent Command Code passthrough listener\n  usage      Per-account usage ledger + GET /usage\n  usage_poll Background /v1/usage/summary polling\n  mitm       Local CA + HTTPS interception listener for hardcoded desktop clients\n  all        Every feature\n\n\
+Environment:\n  COMMANDCODE_API_KEYS / COMMANDCODE_API_KEY   Keys when no config file is used\n  COMMANDCODE_FLEET_PROXY_HOST / _PORT          Protocol listener\n  COMMANDCODE_FLEET_NATIVE_HOST / _PORT         Native listener\n  COMMANDCODE_FLEET_MITM_HOST / _PORT           HTTPS interception listener\n  COMMANDCODE_FLEET_FEATURES                    Comma-separated enabled feature set\n  COMMANDCODE_FLEET_CLIENT_TOKEN                Require this token on proxy endpoints\n  COMMANDCODE_FLEET_NATIVE_AUDIT                Log native route policies (1/true)\n  COMMANDCODE_FLEET_EVENTS_LOG                  Append usage events (default true)\n  COMMANDCODE_FLEET_STATE_DIR                   Override cache state root\n  COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS    Usage poll interval (default 300)\n  XDG_CACHE_HOME / XDG_CONFIG_HOME",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -216,6 +217,7 @@ struct ManagementArgs {
     json: bool,
     force: bool,
     live: bool,
+    write: bool,
     positional: Vec<String>,
 }
 
@@ -243,6 +245,7 @@ fn parse_management_args(args: &[String]) -> Result<ManagementArgs, String> {
             "--json" => parsed.json = true,
             "--force" => parsed.force = true,
             "--live" => parsed.live = true,
+            "--write" => parsed.write = true,
             "-h" | "--help" => {
                 print_help();
                 std::process::exit(0);
@@ -364,7 +367,8 @@ async fn management_command(command: &str, args: &[String]) -> Result<(), String
         }
         "stats" => stats_command(&parsed),
         "init" => init_command(&parsed),
-        "setup" => setup_command(&parsed),
+        "setup" => setup_command(&parsed).await,
+        "ca" => ca_command(&parsed),
         "doctor" => doctor_command(&parsed).await,
         other => Err(format!("unknown command: {other} (try --help)")),
     }
@@ -422,11 +426,183 @@ fn stats_command(args: &ManagementArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn setup_command(args: &ManagementArgs) -> Result<(), String> {
+fn default_opencode_config_path() -> PathBuf {
+    if let Ok(path) = env::var("OPENCODE_CONFIG") {
+        if !path.trim().is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    let base = env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| home_dir().join(".config"));
+    base.join("opencode").join("opencode.json")
+}
+
+fn default_commandcode_providers_path() -> PathBuf {
+    home_dir().join(".commandcode").join("providers.json")
+}
+
+fn model_entries(value: &Value) -> Option<&Vec<Value>> {
+    value
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| value.get("models").and_then(Value::as_array))
+}
+
+async fn fetch_setup_models(config: &Config, args: &ManagementArgs) -> Result<Vec<Value>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|error| format!("failed to build HTTP client: {error}"))?;
+    let protocol = local_url(&config.host, config.port);
+    let token = args.token.clone().or_else(|| config.client_token.clone()).or_else(|| {
+        env::var("COMMANDCODE_FLEET_CLIENT_TOKEN")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    });
+    let mut request = client.get(format!("{protocol}/v1/models"));
+    if let Some(token) = token.as_deref() {
+        request = request.bearer_auth(token);
+    }
+    if let Ok(response) = request.send().await {
+        if response.status().is_success() {
+            if let Ok(value) = response.json::<Value>().await {
+                if let Some(entries) = model_entries(&value) {
+                    return Ok(entries.clone());
+                }
+            }
+        }
+    }
+    let account = config
+        .accounts
+        .first()
+        .ok_or_else(|| "no account configured to query the models catalog".to_string())?;
+    let response = commandcode_fleet_proxy::cli_headers::apply(
+        client
+            .get(format!("{}/provider/v1/models", config.base_url.trim_end_matches('/')))
+            .bearer_auth(account.resolve_key()),
+    )
+    .send()
+    .await
+    .map_err(|error| format!("models request failed: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("models request failed: HTTP {}", response.status().as_u16()));
+    }
+    let value: Value = response
+        .json()
+        .await
+        .map_err(|error| format!("invalid models JSON: {error}"))?;
+    model_entries(&value)
+        .cloned()
+        .ok_or_else(|| "models response had no data array".to_string())
+}
+
+fn provider_models(entries: &[Value]) -> serde_json::Map<String, Value> {
+    let mut models = serde_json::Map::new();
+    for entry in entries {
+        let Some(id) = entry.get("id").or_else(|| entry.get("name")).and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(endpoints) = entry.get("supported_endpoints").and_then(Value::as_array) {
+            if !endpoints.is_empty()
+                && !endpoints
+                    .iter()
+                    .any(|endpoint| endpoint.as_str() == Some("/chat/completions"))
+            {
+                continue;
+            }
+        }
+        let mut model = serde_json::Map::new();
+        if let Some(name) = entry.get("name").and_then(Value::as_str) {
+            if !name.is_empty() {
+                model.insert("name".to_string(), json!(name));
+            }
+        }
+        if let Some(context) = entry.get("context_length").and_then(Value::as_u64) {
+            model.insert(
+                "limit".to_string(),
+                json!({"context": context, "output": context.min(32768)}),
+            );
+        }
+        models.insert(id.to_string(), Value::Object(model));
+    }
+    models
+}
+
+fn read_json_object(path: &Path) -> Result<Value, String> {
+    if !path.exists() {
+        return Ok(json!({}));
+    }
+    let raw = fs::read_to_string(path).map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    let value: Value =
+        serde_json::from_str(&raw).map_err(|error| format!("{} is not valid JSON: {error}", path.display()))?;
+    if !value.is_object() {
+        return Err(format!("{} must contain a JSON object", path.display()));
+    }
+    Ok(value)
+}
+
+fn write_json_config(path: &Path, value: &Value) -> Result<Option<PathBuf>, String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
+    }
+    let backup = if path.exists() {
+        let mut backup_name = path.as_os_str().to_os_string();
+        backup_name.push(".bak-commandcode-fleet");
+        let backup = PathBuf::from(backup_name);
+        fs::copy(path, &backup).map_err(|error| format!("failed to back up {}: {error}", path.display()))?;
+        Some(backup)
+    } else {
+        None
+    };
+    let mut temp_name = path.as_os_str().to_os_string();
+    temp_name.push(format!(".tmp-{}", std::process::id()));
+    let temp = PathBuf::from(temp_name);
+    let serialized = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
+    fs::write(&temp, format!("{serialized}\n"))
+        .map_err(|error| format!("failed to write {}: {error}", temp.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(path)
+            .map(|metadata| metadata.permissions().mode())
+            .unwrap_or(0o600);
+        let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(mode));
+    }
+    fs::rename(&temp, path).map_err(|error| format!("failed to replace {}: {error}", path.display()))?;
+    Ok(backup)
+}
+
+fn ca_command(_args: &ManagementArgs) -> Result<(), String> {
+    let ca_path = mitm::ensure_ca()?;
+    println!("CA certificate: {}", ca_path.display());
+    println!(
+        "CA private key: {}",
+        mitm::default_ca_dir().join("ca-key.pem").display()
+    );
+    println!("Hosts entry: 127.0.0.1 api.commandcode.ai commandcode.ai");
+    println!("SANs: api.commandcode.ai, commandcode.ai, *.commandcode.ai, localhost, 127.0.0.1");
+    println!(
+        "macOS trust: sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {}",
+        ca_path.display()
+    );
+    println!(
+        "Linux trust: sudo cp {} /usr/local/share/ca-certificates/commandcode-fleet-ca.crt && sudo update-ca-certificates",
+        ca_path.display()
+    );
+    println!("Windows trust: certutil -user -addstore Root {}", ca_path.display());
+    println!("Enable listener: commandcode-fleet --enable mitm --mitm-port 443");
+    Ok(())
+}
+
+async fn setup_command(args: &ManagementArgs) -> Result<(), String> {
     let target = args
         .positional
         .first()
-        .ok_or("setup requires a target: opencode|dsh|command-code|claude|codex|gemini|ollama")?
+        .ok_or(
+            "setup requires a target: opencode|dsh|command-code|command-code-byok|command-code-desktop|claude|codex|gemini|ollama",
+        )?
         .to_ascii_lowercase();
     let config = Config::load(args.config_path.as_deref()).ok();
     let host = config.as_ref().map(|c| c.host.as_str()).unwrap_or("127.0.0.1");
@@ -444,6 +620,49 @@ fn setup_command(args: &ManagementArgs) -> Result<(), String> {
     let key = token.clone().unwrap_or_else(|| "dummy".to_string());
     match target.as_str() {
         "opencode" => {
+            let fetched = if let Some(config) = config.as_ref() {
+                match fetch_setup_models(config, args).await {
+                    Ok(models) => models,
+                    Err(error) => {
+                        eprintln!("note: could not fetch models for OpenCode provider ({error})");
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            let mut models = provider_models(&fetched);
+            if models.is_empty() {
+                models.insert("<model-id>".to_string(), json!({}));
+            }
+            let provider = json!({
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Command Code Fleet",
+                "options": { "baseURL": format!("{protocol}/v1"), "apiKey": key },
+                "models": models
+            });
+            if args.write {
+                if fetched.is_empty() {
+                    return Err("no models available; start the proxy or configure accounts so OpenCode models can be populated".to_string());
+                }
+                let path = args.file.clone().unwrap_or_else(default_opencode_config_path);
+                let mut root = read_json_object(&path)?;
+                if !root.get("provider").is_some_and(Value::is_object) {
+                    root["provider"] = json!({});
+                }
+                root["provider"]["commandcode-fleet"] = provider;
+                if root.get("$schema").is_none() {
+                    root["$schema"] = json!("https://opencode.ai/config.json");
+                }
+                let backup = write_json_config(&path, &root)?;
+                println!("wrote native commandcode-fleet provider to {}", path.display());
+                println!("models: {}", provider_models(&fetched).len());
+                if let Some(backup) = backup {
+                    println!("backup: {}", backup.display());
+                }
+                println!("check: opencode --standalone models | grep commandcode-fleet/");
+                return Ok(());
+            }
             let mut options = serde_json::Map::new();
             options.insert("providers".to_string(), json!(["commandcode"]));
             options.insert("proxyUrl".to_string(), json!(native));
@@ -451,19 +670,21 @@ fn setup_command(args: &ManagementArgs) -> Result<(), String> {
             if let Some(token) = token.as_ref() {
                 options.insert("proxyToken".to_string(), json!(token));
             }
-            let snippet = json!({
+            let plugin_snippet = json!({
                 "plugins": [
                     { "package": "commandcode-fleet-opencode", "options": options }
                 ]
             });
             println!("OpenCode setup:");
-            println!("1. opencode plugin add commandcode-fleet-opencode");
-            println!("2. Merge into ~/.config/opencode/opencode.json:");
-            println!("{}", serde_json::to_string_pretty(&snippet).unwrap_or_default());
+            println!("1. Plugin proxy mode: opencode plugin add commandcode-fleet-opencode, then merge:");
+            println!("{}", serde_json::to_string_pretty(&plugin_snippet).unwrap_or_default());
+            println!("2. Native provider mode (no plugin needed for failover):");
             println!(
-                "3. Keep a dummy `commandcode` credential present (`opencode auth login commandcode`), then restart OpenCode."
+                "{}",
+                serde_json::to_string_pretty(&json!({ "provider": { "commandcode-fleet": provider } }))
+                    .unwrap_or_default()
             );
-            println!("   Or point a custom OpenAI-compatible provider at {protocol}/v1 with key dummy.");
+            println!("   Merge manually or run: commandcode-fleet setup opencode --write");
         }
         "dsh" => {
             println!("DSH setup:");
@@ -477,6 +698,88 @@ fn setup_command(args: &ManagementArgs) -> Result<(), String> {
             println!("export COMMANDCODE_SANDBOX=true");
             println!("export COMMANDCODE_API_URL={native}");
             println!("export COMMANDCODE_API_KEY={key}");
+            println!("# native BYOK provider alternative: commandcode-fleet setup command-code-byok --write");
+        }
+        "command-code-byok" => {
+            let fetched = if let Some(config) = config.as_ref() {
+                match fetch_setup_models(config, args).await {
+                    Ok(models) => models,
+                    Err(error) => {
+                        eprintln!("note: could not fetch models for Command Code BYOK ({error})");
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            let mut models = provider_models(&fetched);
+            if models.is_empty() {
+                models.insert("<model-id>".to_string(), json!({}));
+            }
+            let api_key = if token.is_some() {
+                json!("$COMMANDCODE_FLEET_CLIENT_TOKEN")
+            } else {
+                json!(false)
+            };
+            let provider = json!({
+                "name": "Command Code Fleet",
+                "baseURL": format!("{protocol}/v1"),
+                "apiKey": api_key,
+                "models": models
+            });
+            if args.write {
+                if fetched.is_empty() {
+                    return Err(
+                        "no models available; start the proxy or configure accounts so BYOK models can be populated"
+                            .to_string(),
+                    );
+                }
+                let path = args.file.clone().unwrap_or_else(default_commandcode_providers_path);
+                let mut root = read_json_object(&path)?;
+                if !root.get("provider").is_some_and(Value::is_object) {
+                    root["provider"] = json!({});
+                }
+                root["provider"]["commandcode-fleet"] = provider;
+                let backup = write_json_config(&path, &root)?;
+                println!("wrote native Command Code BYOK provider to {}", path.display());
+                println!("models: {}", provider_models(&fetched).len());
+                if let Some(backup) = backup {
+                    println!("backup: {}", backup.display());
+                }
+                if token.is_some() {
+                    println!("export COMMANDCODE_FLEET_CLIENT_TOKEN=<proxy client token>");
+                }
+                return Ok(());
+            }
+            println!("Command Code BYOK setup:");
+            println!("Merge into ~/.commandcode/providers.json (or rerun with --write):");
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({ "provider": { "commandcode-fleet": provider } }))
+                    .unwrap_or_default()
+            );
+            if token.is_some() {
+                println!("export COMMANDCODE_FLEET_CLIENT_TOKEN=<proxy client token>");
+            }
+        }
+        "command-code-desktop" => {
+            let ca_path = mitm::ensure_ca()?;
+            let config_path = args.config_path.clone().unwrap_or_else(default_config_path);
+            println!("Command Code desktop / hardcoded HTTPS interception setup:");
+            println!("1. Map the API host: add `127.0.0.1 api.commandcode.ai` to /etc/hosts");
+            println!("2. Trust the local CA (run `commandcode-fleet ca` for all platform commands):");
+            println!(
+                "   macOS: sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {}",
+                ca_path.display()
+            );
+            println!("3. Start with HTTPS interception on port 443 (needs root or a port redirect):");
+            println!(
+                "   sudo --preserve-env=COMMANDCODE_API_KEY,COMMANDCODE_API_KEY_2 commandcode-fleet --config {} --state {} --enable mitm --mitm-port 443",
+                config_path.display(),
+                default_state_path().display()
+            );
+            println!("   For non-root testing use --mitm-port 8443 with a pf/redirect rule.");
+            println!("   CLI/BYOK alternative without interception: commandcode-fleet setup command-code-byok --write");
         }
         "claude" => {
             println!("export ANTHROPIC_BASE_URL={protocol}");
@@ -521,6 +824,8 @@ fn init_command(args: &ManagementArgs) -> Result<(), String> {
         "port": 8787,
         "native_host": "127.0.0.1",
         "native_port": 8788,
+        "mitm_host": "127.0.0.1",
+        "mitm_port": 0,
         "http1": false,
         "features": {
             "anthropic": true,
@@ -529,7 +834,8 @@ fn init_command(args: &ManagementArgs) -> Result<(), String> {
             "ollama": true,
             "native": true,
             "usage": true,
-            "usage_poll": false
+            "usage_poll": false,
+            "mitm": false
         },
         "usage_poll_interval_secs": 300,
         "native_audit": false,
@@ -576,6 +882,10 @@ async fn doctor_command(args: &ManagementArgs) -> Result<(), String> {
             println!(
                 "native: {}:{} (enabled={})",
                 config.native_host, config.native_port, config.features.native
+            );
+            println!(
+                "mitm: {}:{} (enabled={})",
+                config.mitm_host, config.mitm_port, config.features.mitm
             );
         }
         Err(error) => {
@@ -700,6 +1010,7 @@ async fn run() -> Result<(), String> {
                     | "stats"
                     | "init"
                     | "setup"
+                    | "ca"
                     | "doctor"
             ) =>
         {
@@ -714,6 +1025,8 @@ async fn run() -> Result<(), String> {
     let mut port_override: Option<u16> = None;
     let mut native_host_override: Option<String> = None;
     let mut native_port_override: Option<u16> = None;
+    let mut mitm_host_override: Option<String> = None;
+    let mut mitm_port_override: Option<u16> = None;
     let mut enable: Vec<String> = Vec::new();
     let mut disable: Vec<String> = Vec::new();
     let mut args = raw_args.into_iter();
@@ -751,6 +1064,17 @@ async fn run() -> Result<(), String> {
                     value
                         .parse::<u16>()
                         .map_err(|_| format!("invalid --native-port value: {value}"))?,
+                );
+            }
+            "--mitm-host" => {
+                mitm_host_override = Some(args.next().ok_or("--mitm-host requires a value")?);
+            }
+            "--mitm-port" => {
+                let value = args.next().ok_or("--mitm-port requires a value")?;
+                mitm_port_override = Some(
+                    value
+                        .parse::<u16>()
+                        .map_err(|_| format!("invalid --mitm-port value: {value}"))?,
                 );
             }
             "--enable" => {
@@ -802,6 +1126,17 @@ async fn run() -> Result<(), String> {
         config.native_port = port;
         if port == 0 {
             config.features.native = false;
+        }
+    }
+    if let Some(host) = mitm_host_override {
+        config.mitm_host = host;
+    } else if host_overridden && env::var("COMMANDCODE_FLEET_MITM_HOST").is_err() {
+        config.mitm_host = config.host.clone();
+    }
+    if let Some(port) = mitm_port_override {
+        config.mitm_port = port;
+        if port == 0 {
+            config.features.mitm = false;
         }
     }
     for name in enable {
@@ -856,6 +1191,30 @@ async fn run() -> Result<(), String> {
         None
     };
 
+    let mitm_task = if state.config().features.mitm && state.config().mitm_port > 0 {
+        let mitm_address = format!("{}:{}", state.config().mitm_host, state.config().mitm_port);
+        let mitm_listener = tokio::net::TcpListener::bind(&mitm_address)
+            .await
+            .map_err(|error| format!("failed to bind HTTPS interception listener {mitm_address}: {error}"))?;
+        let (acceptor, ca_path) = mitm::acceptor_default()?;
+        println!(
+            "commandcode-fleet HTTPS interception listening on https://{mitm_address} (CA {})",
+            ca_path.display()
+        );
+        let tls_listener = mitm::TlsListener::new(mitm_listener, acceptor);
+        let mitm_app = native::app(state.clone());
+        Some(tokio::spawn(async move {
+            if let Err(error) = axum::serve(tls_listener, mitm_app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+            {
+                eprintln!("commandcode-fleet HTTPS interception error: {error}");
+            }
+        }))
+    } else {
+        None
+    };
+
     if state.config().features.usage && state.config().features.usage_poll {
         usage::spawn_usage_poller(state.config(), pool, client);
     }
@@ -882,6 +1241,9 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|error| format!("server error: {error}"));
     if let Some(task) = native_task {
+        task.abort();
+    }
+    if let Some(task) = mitm_task {
         task.abort();
     }
     result

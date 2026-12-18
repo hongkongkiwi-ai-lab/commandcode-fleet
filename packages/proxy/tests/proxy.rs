@@ -23,6 +23,8 @@ fn test_config(base_url: String, accounts: Vec<Account>, features: Features) -> 
         features,
         native_host: "127.0.0.1".to_string(),
         native_port: 0,
+        mitm_host: "127.0.0.1".to_string(),
+        mitm_port: 0,
         usage_poll_interval_secs: 300,
         model_map: HashMap::new(),
         client_token: None,

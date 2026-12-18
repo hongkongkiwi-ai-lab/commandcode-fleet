@@ -160,6 +160,8 @@ impl AppState {
             || old.port != new.port
             || old.native_host != new.native_host
             || old.native_port != new.native_port
+            || old.mitm_host != new.mitm_host
+            || old.mitm_port != new.mitm_port
         {
             return Err("listen host/port changes require a restart".to_string());
         }

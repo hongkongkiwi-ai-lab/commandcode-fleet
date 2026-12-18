@@ -31,6 +31,10 @@ Then reload OpenCode (`opencode service restart`).
 - Exposes the `commandcode_failover` tool (`status`, `use`, `enable`, `disable`, `reset`, `usage`, `health`, `dashboard`, optional `providerID`). Fleet `usage`/`health` call the local proxy's `/usage`/`/healthz`; `dashboard` returns its URL.
 - Caches credential lookups with event-driven invalidation and reloads shared state across OpenCode processes.
 
+## Native provider mode (no plugin needed for failover)
+
+Run `commandcode-fleet setup opencode --write` to merge a first-party `provider.commandcode-fleet` entry (OpenAI-compatible, pointed at `http://127.0.0.1:8787/v1`, with the fetched model catalog and a backup of `opencode.json`) into OpenCode config. Verified with OpenCode 2.5.1 (`opencode --standalone models` lists `commandcode-fleet/*`). The proxy then owns failover and usage; the optional plugin still adds the management tool.
+
 ## Providers
 
 Proxy mode: set `options.proxyUrl = "http://127.0.0.1:8788"` (or `COMMANDCODE_FLEET_PROXY_URL`) plus optional `proxyToken` / `COMMANDCODE_FLEET_CLIENT_TOKEN`; set `options.protocolUrl` / `COMMANDCODE_FLEET_PROTOCOL_URL` to point fleet tool calls at a custom protocol port. Embedded mode records token usage from response bodies when available and shows it in `commandcode_failover status`.
