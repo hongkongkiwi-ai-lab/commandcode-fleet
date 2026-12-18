@@ -55,6 +55,8 @@ pub struct UsageEntry {
     pub label: String,
     pub current: bool,
     pub usage: UsageTotals,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub models: HashMap<String, UsageTotals>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upstream_summary: Option<UsageSnapshot>,
 }
@@ -82,6 +84,8 @@ struct AccountState {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     blocked_models: HashMap<String, String>,
     usage: UsageTotals,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    models: HashMap<String, UsageTotals>,
     #[serde(skip_serializing_if = "Option::is_none")]
     usage_summary: Option<UsageSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -219,6 +223,10 @@ impl Pool {
 
     pub fn disable_events(&self) {
         self.events_enabled.store(false, Ordering::Relaxed);
+    }
+
+    pub fn enable_events(&self) {
+        self.events_enabled.store(true, Ordering::Relaxed);
     }
 
     pub fn set_events_max_bytes(&self, bytes: u64) {
@@ -466,14 +474,29 @@ impl Pool {
             .accounts
             .entry(account_id.to_string())
             .or_default();
-        let usage = &mut account.usage;
-        usage.requests = usage.requests.saturating_add(1);
-        usage.input_tokens = usage.input_tokens.saturating_add(delta.input_tokens);
-        usage.output_tokens = usage.output_tokens.saturating_add(delta.output_tokens);
-        usage.cache_read_tokens = usage.cache_read_tokens.saturating_add(delta.cache_read_tokens);
-        usage.reasoning_tokens = usage.reasoning_tokens.saturating_add(delta.reasoning_tokens);
-        usage.updated_at_ms = now;
-        let snapshot = usage.clone();
+        let (snapshot, model_snapshot) = {
+            let usage = &mut account.usage;
+            usage.requests = usage.requests.saturating_add(1);
+            usage.input_tokens = usage.input_tokens.saturating_add(delta.input_tokens);
+            usage.output_tokens = usage.output_tokens.saturating_add(delta.output_tokens);
+            usage.cache_read_tokens = usage.cache_read_tokens.saturating_add(delta.cache_read_tokens);
+            usage.reasoning_tokens = usage.reasoning_tokens.saturating_add(delta.reasoning_tokens);
+            usage.updated_at_ms = now;
+            let snapshot = usage.clone();
+            let model_snapshot = if model.is_empty() {
+                None
+            } else {
+                let entry = account.models.entry(model.to_string()).or_default();
+                entry.requests = entry.requests.saturating_add(1);
+                entry.input_tokens = entry.input_tokens.saturating_add(delta.input_tokens);
+                entry.output_tokens = entry.output_tokens.saturating_add(delta.output_tokens);
+                entry.cache_read_tokens = entry.cache_read_tokens.saturating_add(delta.cache_read_tokens);
+                entry.reasoning_tokens = entry.reasoning_tokens.saturating_add(delta.reasoning_tokens);
+                entry.updated_at_ms = now;
+                Some(entry.clone())
+            };
+            (snapshot, model_snapshot)
+        };
         self.usage_dirty.store(true, Ordering::Relaxed);
         if should_persist {
             self.persist_locked(&state);
@@ -494,6 +517,7 @@ impl Pool {
             "total_requests": snapshot.requests,
             "total_input_tokens": snapshot.input_tokens,
             "total_output_tokens": snapshot.output_tokens,
+            "model_requests": model_snapshot.as_ref().map(|entry| entry.requests),
         }));
     }
 
@@ -522,6 +546,7 @@ impl Pool {
                 .get(INTEGRATION)
                 .and_then(|integration| integration.accounts.get(id));
             let usage = account.map(|entry| entry.usage.clone()).unwrap_or_default();
+            let models = account.map(|entry| entry.models.clone()).unwrap_or_default();
             let upstream_summary = account.and_then(|entry| entry.usage_summary.clone());
             totals.requests = totals.requests.saturating_add(usage.requests);
             totals.input_tokens = totals.input_tokens.saturating_add(usage.input_tokens);
@@ -534,6 +559,7 @@ impl Pool {
                 label: label.clone(),
                 current: current.as_deref() == Some(id.as_str()),
                 usage,
+                models,
                 upstream_summary,
             });
         }

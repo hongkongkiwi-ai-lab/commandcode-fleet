@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 
 use axum::body::{to_bytes, Body};
 use axum::extract::{Path, Request, State};
@@ -48,7 +49,7 @@ const DASHBOARD_HTML: &str = r#"<!doctype html>
 <h2>Features</h2>
 <div id="features"></div>
 <h2>Accounts</h2>
-<table><thead><tr><th>Account</th><th>Status</th><th>Requests</th><th>Input</th><th>Output</th><th>Cache</th><th>Reasoning</th></tr></thead><tbody id="accounts"></tbody></table>
+<table><thead><tr><th>Account</th><th>Status</th><th>Requests</th><th>Input</th><th>Output</th><th>Cache</th><th>Reasoning</th><th>Actions</th></tr></thead><tbody id="accounts"></tbody></table>
 <h2>Usage</h2>
 <div id="usage" class="muted"></div>
 <div style="margin-top:1rem"><button onclick="load()">Refresh</button></div>
@@ -87,6 +88,19 @@ async function load() {
       if (typeof value === 'string' && value !== '' && !account.healthy) td.className = 'bad';
       tr.appendChild(td);
     }
+    const actions = document.createElement('td');
+    for (const action of ['use', 'enable', 'disable', 'reset']) {
+      const button = document.createElement('button');
+      button.textContent = action;
+      button.style.marginRight = '.25rem';
+      button.onclick = async () => {
+        const headers = token ? { 'x-proxy-token': token } : {};
+        await fetch('/api/accounts/' + encodeURIComponent(account.id) + '/' + action, { method: 'POST', headers });
+        load();
+      };
+      actions.appendChild(button);
+    }
+    tr.appendChild(actions);
     tbody.appendChild(tr);
   }
   document.getElementById('usage').textContent = usage ? 'totals: ' + JSON.stringify(usage.totals) : 'usage feature disabled or no data';
@@ -98,30 +112,74 @@ load();
 
 #[derive(Clone)]
 pub struct AppState {
-    pub config: Arc<Config>,
+    config: Arc<RwLock<Arc<Config>>>,
     pub pool: Arc<Pool>,
     pub client: reqwest::Client,
-    accounts: Arc<HashMap<String, Account>>,
+    accounts: Arc<RwLock<HashMap<String, Account>>>,
+    config_path: Arc<RwLock<Option<PathBuf>>>,
 }
 
 impl AppState {
     pub fn new(config: Config, pool: Arc<Pool>, client: reqwest::Client) -> Self {
-        let accounts = Arc::new(config.account_map());
+        let accounts = config.account_map();
         AppState {
-            config: Arc::new(config),
+            config: Arc::new(RwLock::new(Arc::new(config))),
             pool,
             client,
-            accounts,
+            accounts: Arc::new(RwLock::new(accounts)),
+            config_path: Arc::new(RwLock::new(None)),
         }
     }
 
-    pub fn account(&self, id: &str) -> Option<&Account> {
-        self.accounts.get(id)
+    pub fn with_config_path(self, path: Option<PathBuf>) -> Self {
+        *self.config_path.write().unwrap_or_else(|poison| poison.into_inner()) = path;
+        self
+    }
+
+    pub fn config(&self) -> Arc<Config> {
+        self.config.read().unwrap_or_else(|poison| poison.into_inner()).clone()
+    }
+
+    pub fn account(&self, id: &str) -> Option<Account> {
+        self.accounts
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(id)
+            .cloned()
+    }
+
+    pub fn reload(&self) -> Result<(), String> {
+        let path = self
+            .config_path
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        let new = Config::load(path.as_deref())?;
+        let old = self.config();
+        if old.host != new.host
+            || old.port != new.port
+            || old.native_host != new.native_host
+            || old.native_port != new.native_port
+        {
+            return Err("listen host/port changes require a restart".to_string());
+        }
+        if old.features != new.features {
+            return Err("feature changes require a restart".to_string());
+        }
+        if new.events_log {
+            self.pool.enable_events();
+        } else {
+            self.pool.disable_events();
+        }
+        self.pool.set_events_max_bytes(new.events_max_bytes);
+        *self.accounts.write().unwrap_or_else(|poison| poison.into_inner()) = new.account_map();
+        *self.config.write().unwrap_or_else(|poison| poison.into_inner()) = Arc::new(new);
+        Ok(())
     }
 }
 
 pub fn app(state: AppState) -> Router {
-    let features = state.config.features.clone();
+    let features = state.config().features.clone();
     let mut router = Router::new()
         .route("/", get(dashboard))
         .route("/healthz", get(health))
@@ -133,7 +191,8 @@ pub fn app(state: AppState) -> Router {
         .route("/api/accounts/{id}/use", post(admin_use))
         .route("/api/accounts/{id}/enable", post(admin_enable))
         .route("/api/accounts/{id}/disable", post(admin_disable))
-        .route("/api/accounts/{id}/reset", post(admin_reset_one));
+        .route("/api/accounts/{id}/reset", post(admin_reset_one))
+        .route("/api/reload", post(admin_reload));
     if features.usage {
         router = router.route("/usage", get(usage));
     }
@@ -216,7 +275,8 @@ pub(crate) fn request_authorized(headers: &HeaderMap, query: Option<&str>, token
 }
 
 pub(crate) async fn auth_middleware(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let Some(token) = state.config.client_token.as_deref() else {
+    let config = state.config();
+    let Some(token) = config.client_token.as_deref() else {
         return next.run(request).await;
     };
     let path = request.uri().path();
@@ -346,7 +406,7 @@ async fn proxy(state: AppState, request: Request, subpath: &str) -> Response {
         .as_ref()
         .and_then(|value| value.get("model").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default();
-    let mapped_model = state.config.map_model(&model).to_string();
+    let mapped_model = state.config().map_model(&model).to_string();
     if mapped_model != model {
         if let Some(Value::Object(map)) = parsed_body.as_mut() {
             map.insert("model".to_string(), Value::String(mapped_model.clone()));
@@ -360,7 +420,7 @@ async fn proxy(state: AppState, request: Request, subpath: &str) -> Response {
         .and_then(|value| value.get("stream").and_then(Value::as_bool))
         .unwrap_or(false);
 
-    let account_ids = state.config.account_ids_for_model(&mapped_model);
+    let account_ids = state.config().account_ids_for_model(&mapped_model);
     let ordered = state
         .pool
         .order_ids_with_session(&account_ids, &mapped_model, session.as_deref());
@@ -376,14 +436,14 @@ async fn proxy(state: AppState, request: Request, subpath: &str) -> Response {
         let Some(account) = state.account(&account_id) else {
             continue;
         };
-        let mut url = format!("{}/provider/v1/{subpath}", state.config.base_url);
+        let mut url = format!("{}/provider/v1/{subpath}", state.config().base_url);
         if let Some(query) = query.as_deref() {
             url.push('?');
             url.push_str(query);
         }
         let builder = state.client.request(Method::POST, &url);
         let builder = forward_headers(builder, &headers)
-            .bearer_auth(&account.api_key)
+            .bearer_auth(account.resolve_key())
             .body(body.clone());
         match builder.send().await {
             Ok(response) => {
@@ -401,17 +461,36 @@ async fn proxy(state: AppState, request: Request, subpath: &str) -> Response {
                         || content_type.contains("ndjson")
                         || content_type.contains("jsonl");
                     if is_stream {
-                        let stream = response.bytes_stream();
-                        if state.config.features.usage {
-                            let tapped =
-                                UsageTapStream::new(Box::pin(stream), Some(state.pool.clone()), account_id.clone())
-                                    .with_context(mapped_model.clone(), "proxy");
+                        let raw = Box::pin(response.bytes_stream()) as crate::stream_guard::BoxByteStream;
+                        let stream = match crate::stream_guard::peek_stream(raw).await {
+                            Ok(stream) => stream,
+                            Err(error) => {
+                                let info = FailureInfo {
+                                    status: error.status,
+                                    retry_after_ms: None,
+                                    body: error.message.clone(),
+                                    message: None,
+                                };
+                                let classification = state.pool.record_failure(&account_id, &mapped_model, &info);
+                                let status_code = StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_GATEWAY);
+                                let message = crate::classify::redact_message(&error.message);
+                                if classification.is_some() {
+                                    eprintln!("[proxy] account {account_id} stream error ({}), rotating", error.status);
+                                    last_response = Some(error_response(status_code, &message));
+                                    continue;
+                                }
+                                return error_response(status_code, &message);
+                            }
+                        };
+                        if state.config().features.usage {
+                            let tapped = UsageTapStream::new(stream, Some(state.pool.clone()), account_id.clone())
+                                .with_context(mapped_model.clone(), "proxy");
                             return streaming_response(status, &upstream_headers, tapped);
                         }
                         return streaming_response(status, &upstream_headers, stream);
                     }
                     let buffered = response.bytes().await.unwrap_or_default();
-                    if state.config.features.usage {
+                    if state.config().features.usage {
                         record_usage_body_event(&state.pool, &account_id, &buffered, &mapped_model, "proxy");
                     }
                     return buffered_response(status, &upstream_headers, buffered);
@@ -497,18 +576,23 @@ async fn model(State(state): State<AppState>, request: Request) -> Response {
 }
 
 async fn proxy_get(state: AppState, subpath: &str) -> Response {
-    let account_ids = state.config.account_ids();
+    let account_ids = state.config().account_ids();
     let ordered = state.pool.order_ids(&account_ids, "");
     if ordered.is_empty() {
         return error_response(StatusCode::BAD_GATEWAY, "no Command Code account configured");
     }
-    let url = format!("{}/provider/v1/{subpath}", state.config.base_url);
+    let url = format!("{}/provider/v1/{subpath}", state.config().base_url);
     let mut last_response: Option<Response> = None;
     for account_id in ordered {
         let Some(account) = state.account(&account_id) else {
             continue;
         };
-        let builder = crate::cli_headers::apply(state.client.request(Method::GET, &url).bearer_auth(&account.api_key));
+        let builder = crate::cli_headers::apply(
+            state
+                .client
+                .request(Method::GET, &url)
+                .bearer_auth(account.resolve_key()),
+        );
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();
@@ -560,7 +644,7 @@ pub(crate) async fn fetch_models(
     state: &AppState,
     query: Option<&str>,
 ) -> Result<(StatusCode, HeaderMap, Bytes), Response> {
-    let account_ids = state.config.account_ids();
+    let account_ids = state.config().account_ids();
     let ordered = state.pool.order_ids(&account_ids, "");
     if ordered.is_empty() {
         return Err(error_response(
@@ -568,7 +652,7 @@ pub(crate) async fn fetch_models(
             "no Command Code account configured",
         ));
     }
-    let mut url = format!("{}/provider/v1/models", state.config.base_url);
+    let mut url = format!("{}/provider/v1/models", state.config().base_url);
     if let Some(query) = query {
         url.push('?');
         url.push_str(query);
@@ -578,7 +662,12 @@ pub(crate) async fn fetch_models(
         let Some(account) = state.account(&account_id) else {
             continue;
         };
-        let builder = crate::cli_headers::apply(state.client.request(Method::GET, &url).bearer_auth(&account.api_key));
+        let builder = crate::cli_headers::apply(
+            state
+                .client
+                .request(Method::GET, &url)
+                .bearer_auth(account.resolve_key()),
+        );
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();
@@ -626,7 +715,7 @@ pub(crate) async fn fetch_models(
 
 fn account_pairs(state: &AppState) -> Vec<(String, String)> {
     state
-        .config
+        .config()
         .accounts
         .iter()
         .map(|account| (account.id.clone(), account.label.clone()))
@@ -653,7 +742,7 @@ async fn api_accounts(State(state): State<AppState>) -> Response {
 }
 
 async fn admin_use(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    if state.config.account(&id).is_none() {
+    if state.config().account(&id).is_none() {
         return error_response(StatusCode::NOT_FOUND, &format!("unknown account: {id}"));
     }
     state.pool.set_current(&id);
@@ -661,7 +750,7 @@ async fn admin_use(State(state): State<AppState>, Path(id): Path<String>) -> Res
 }
 
 async fn admin_enable(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    if state.config.account(&id).is_none() {
+    if state.config().account(&id).is_none() {
         return error_response(StatusCode::NOT_FOUND, &format!("unknown account: {id}"));
     }
     state.pool.enable_account(&id);
@@ -669,7 +758,7 @@ async fn admin_enable(State(state): State<AppState>, Path(id): Path<String>) -> 
 }
 
 async fn admin_disable(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    if state.config.account(&id).is_none() {
+    if state.config().account(&id).is_none() {
         return error_response(StatusCode::NOT_FOUND, &format!("unknown account: {id}"));
     }
     state.pool.disable_account(&id, "manual");
@@ -677,7 +766,7 @@ async fn admin_disable(State(state): State<AppState>, Path(id): Path<String>) ->
 }
 
 async fn admin_reset_one(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    if state.config.account(&id).is_none() {
+    if state.config().account(&id).is_none() {
         return error_response(StatusCode::NOT_FOUND, &format!("unknown account: {id}"));
     }
     state.pool.reset_accounts(Some(&id));
@@ -687,6 +776,13 @@ async fn admin_reset_one(State(state): State<AppState>, Path(id): Path<String>) 
 async fn admin_reset_all(State(state): State<AppState>) -> Response {
     state.pool.reset_accounts(None);
     admin_response(&state)
+}
+
+async fn admin_reload(State(state): State<AppState>) -> Response {
+    match state.reload() {
+        Ok(()) => json_response(StatusCode::OK, json!({"ok": true})),
+        Err(error) => error_response(StatusCode::BAD_REQUEST, &error),
+    }
 }
 
 fn metric_label(value: &str) -> String {
@@ -766,8 +862,8 @@ async fn health(State(state): State<AppState>) -> Response {
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
         "provider": "commandcode",
-        "base_url": state.config.base_url,
-        "features": state.config.features,
+        "base_url": state.config().base_url,
+        "features": state.config().features,
         "accounts": statuses,
     }))
     .into_response()

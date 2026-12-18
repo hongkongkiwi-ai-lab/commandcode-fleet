@@ -78,16 +78,19 @@ jobs:
         run: |
           cd packages/proxy/target/release
           tar -czf "${{ matrix.asset }}" commandcode-fleet
+          python3 -c 'import hashlib,sys; name=sys.argv[1]; print(hashlib.sha256(open(name,"rb").read()).hexdigest()+"  "+name)' "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
           mkdir -p "${{ github.workspace }}/dist"
-          mv "${{ matrix.asset }}" "${{ github.workspace }}/dist/"
+          mv "${{ matrix.asset }}" "${{ matrix.asset }}.sha256" "${{ github.workspace }}/dist/"
       - name: Package binary (windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Compress-Archive -Path packages/proxy/target/release/commandcode-fleet.exe -DestinationPath "${{ matrix.asset }}"
+          $hash = (Get-FileHash "${{ matrix.asset }}" -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path "${{ matrix.asset }}.sha256" -Value "$hash  ${{ matrix.asset }}" -Encoding ascii
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Move-Item "${{ matrix.asset }}" dist/
+          Move-Item "${{ matrix.asset }}" "${{ matrix.asset }}.sha256" dist/
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/${{ matrix.asset }}
+          files: dist/*
           generate_release_notes: true

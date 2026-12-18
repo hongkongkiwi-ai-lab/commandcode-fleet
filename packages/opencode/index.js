@@ -441,8 +441,8 @@ function applyAuth(headers, key) {
     }
     return
   }
-  headers["authorization"] = value
-  delete headers["Authorization"]
+  headers.authorization = value
+  delete headers.Authorization
   for (const name of ["x-api-key", "api-key", "x-goog-api-key", "anthropic-api-key", "x-stainless-api-key"]) {
     delete headers[name]
   }

@@ -13,4 +13,5 @@ pub mod pool;
 pub mod server;
 pub mod session;
 pub mod stats;
+pub mod stream_guard;
 pub mod usage;

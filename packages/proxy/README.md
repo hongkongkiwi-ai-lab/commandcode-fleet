@@ -277,9 +277,10 @@ The dashboard supports `/?token=<token>` so its usage panel can fetch `/usage`. 
 | `/api/accounts/{id}/disable` | POST | Manually disable an account |
 | `/api/accounts/{id}/reset` | POST | Reset one account's faults, quota, cooldowns, model blocks and session bindings |
 | `/api/accounts/reset` | POST | Reset all account faults and sessions |
+| `/api/reload` | POST | Re-read config/accounts/credentials without restart |
 | `/metrics` | GET | Prometheus text metrics (`commandcode_fleet_*`) |
 
-CLI mirrors these (`status`, `accounts`, `usage`, `metrics`, `use|enable|disable|reset <account-id>`), plus `doctor`, `init [config-path] [--force]`, `stats [--file <events.jsonl>] [--json]`, and `warp --auto-start -- <client>`. Management commands accept `--config`, `--url`, and `--token` overrides.
+CLI mirrors these (`status`, `accounts`, `usage`, `metrics`, `use|enable|disable|reset <account-id>`), plus `doctor [--live]`, `init [config-path] [--force]`, `setup <opencode|dsh|command-code|claude|codex|gemini|ollama>`, `stats [--file <events.jsonl>] [--json]`, and `warp --auto-start -- <client>`. Management commands accept `--config`, `--url`, and `--token` overrides. `setup` prints the exact OpenCode/DSH snippet or shell exports for a client.
 
 **Events & cost estimates**: when `events_log` is enabled (default), every usage observation appends a JSON line to `events.jsonl` beside the state file (`~/.cache/commandcode-fleet/proxy/events.jsonl`). `commandcode-fleet stats` aggregates by account, model, mode and totals. Add optional `pricing` config to estimate USD cost:
 
@@ -306,7 +307,10 @@ Without `cache_read_per_million`, cache reads use the input price. Optional `rea
 - Inbound `Content-Encoding: gzip`, `deflate`, or `zstd` request bodies are decoded before parsing/forwarding to protocol endpoints; native passthrough extracts model/session from the decoded copy while forwarding the original wire bytes/headers.
 - WebSocket upgrades on protocol endpoints (`Upgrade: websocket`) answer `426 Upgrade Required` with a clear JSON error so clients such as Codex switch to full-context HTTP/SSE.
 - `stream_idle_timeout_secs` (default 300; env `COMMANDCODE_FLEET_STREAM_IDLE_TIMEOUT_SECS`) bounds idle upstream reads via the HTTP client read timeout.
-- Account credentials can come from `apiKey`, `apiKeyEnv`, `apiKeyFile` (`~/` supported), or auto-discovery from `~/.commandcode/auth.json` when no accounts are configured.
+- Account credentials can come from `apiKey`, `apiKeyEnv`, `apiKeyFile` (`~/` supported), or auto-discovery from `~/.commandcode/auth.json` when no accounts are configured. Env/file/CLI-auth sources are re-resolved per request, so rotated keys apply without a restart.
+- **Hot reload**: send `SIGHUP` or `POST /api/reload` to re-read config, accounts, model map, client token, pricing, and event settings without restarting. Listen host/port and feature switches require a restart and are rejected on reload.
+- **First-chunk streaming failover**: streaming responses are peeked before being committed to the client; if the first SSE/NDJSON event is an upstream error and no content has been sent, the proxy rotates accounts and retries, replaying buffered bytes on success.
+- `GET /usage` includes both per-account totals and a per-model `models` breakdown; `doctor --live` verifies upstream auth, `/provider/v1/models`, and `/v1/usage/summary` for the first configured account.
 
 ## Other harness recipes
 
@@ -330,9 +334,10 @@ OPENAI_BASE_URL=http://127.0.0.1:8787/v1 OPENAI_API_KEY=dummy aider --model open
 
 - `Dockerfile` (multi-stage Rust build → Debian slim runtime with `ca-certificates`) and `docker-compose.yml` at repo root; mount `~/.config/commandcode-fleet` read-only and `~/.cache/commandcode-fleet` writable, set `COMMANDCODE_API_KEY`/`COMMANDCODE_API_KEY_2`.
 - systemd template: `packaging/systemd/commandcode-fleet.service`; launchd template: `packaging/launchd/com.hongkongkiwi.commandcode-fleet.plist`.
-- GitHub release workflow publishes tarballs/zip binaries for Linux x86_64, macOS arm64/x86_64 and Windows x86_64.
+- GitHub release workflow publishes tarballs/zip binaries for Linux x86_64, macOS arm64/x86_64 and Windows x86_64, each with a SHA-256 checksum; CI builds the Docker image.
 - `npx commandcode-fleet-cli` downloads the matching release binary into `~/.cache/commandcode-fleet/bin`; Homebrew formula template at `packaging/homebrew/commandcode-fleet.rb`.
-- `commandcode-fleet init` writes a ready config template; `commandcode-fleet doctor` checks config/accounts/state/events/CLI-auth/proxy reachability.
+- `commandcode-fleet init` writes a ready config template; `commandcode-fleet doctor [--live]` checks config/accounts/state/events/CLI-auth/proxy reachability and optionally live upstream auth/catalog/usage.
+- Dashboard account rows include `use`, `enable`, `disable`, and `reset` actions.
 
 ## Tests
 
@@ -340,4 +345,6 @@ OPENAI_BASE_URL=http://127.0.0.1:8787/v1 OPENAI_API_KEY=dummy aider --model open
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt -- --check
+# Optional live endpoint checks against a real Command Code account:
+COMMANDCODE_FLEET_LIVE=1 cargo test --test live -- --nocapture
 ```

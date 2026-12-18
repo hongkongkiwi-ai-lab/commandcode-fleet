@@ -120,3 +120,49 @@ test("extracts usage from response bodies and SSE streams", () => {
   assert.equal(sse?.outputTokens, 3)
   assert.equal(extractUsageFromResponse({ body: "{}" }), undefined)
 })
+
+test("proxy mode hooks rewrite OpenCode requests without local credential lookup", async () => {
+  const hooks = {}
+  const tools = []
+  const fakeContext = (options) => ({
+    options,
+    session: {
+      hook: (name, handler) => {
+        hooks[name] = handler
+      },
+    },
+    tool: { transform: async (fn) => fn({ add: (tool) => tools.push(tool) }) },
+    model: { transform: async (fn) => fn({ list: () => [], update() {} }) },
+    event: { subscribe: () => ({ [Symbol.asyncIterator]: async function* () {} }) },
+  })
+  const dispose = await plugin.setup(
+    fakeContext({
+      providers: ["commandcode"],
+      proxyUrl: "http://127.0.0.1:8788",
+      proxyToken: "proxy-token",
+    }),
+  )
+  try {
+    assert.equal(typeof dispose, "function")
+    assert.ok(tools.some((tool) => tool.name === "commandcode_failover"))
+    const event = {
+      model: { providerID: "commandcode", id: "model-one" },
+      request: {
+        url: "https://api.commandcode.ai/alpha/generate?trace=1",
+        headers: { Authorization: "Bearer real", "x-api-key": "real" },
+      },
+    }
+    await hooks["http.request"](event)
+    assert.equal(event.request.url, "http://127.0.0.1:8788/alpha/generate?trace=1")
+    assert.equal(event.request.headers.authorization, "Bearer proxy-token")
+    assert.equal(event.request.headers["x-api-key"], undefined)
+  } finally {
+    dispose()
+    await plugin.setup(
+      fakeContext({
+        providers: ["commandcode"],
+        proxyUrl: "",
+      }),
+    )
+  }
+})

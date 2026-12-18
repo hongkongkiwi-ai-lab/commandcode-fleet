@@ -276,7 +276,7 @@ pub async fn poll_usage_once(config: &Config, pool: &Pool, client: &reqwest::Cli
         let request = crate::cli_headers::apply(
             client
                 .get(&url)
-                .bearer_auth(&account.api_key)
+                .bearer_auth(account.resolve_key())
                 .timeout(Duration::from_secs(30)),
         );
         match request.send().await {

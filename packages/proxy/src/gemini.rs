@@ -778,14 +778,14 @@ pub async fn generate(State(state): State<AppState>, request: Request) -> Respon
         Ok(value) => value,
         Err(error) => return gemini_error(StatusCode::BAD_REQUEST, &format!("invalid JSON body: {error}")),
     };
-    let upstream_model = state.config.map_model(model).to_string();
+    let upstream_model = state.config().map_model(model).to_string();
     let upstream_body = match gemini_to_openai(&upstream_model, &value, streaming) {
         Ok(value) => value,
         Err(message) => return gemini_error(StatusCode::BAD_REQUEST, &message),
     };
     let upstream_bytes = serde_json::to_vec(&upstream_body).unwrap_or_default();
 
-    let account_ids = state.config.account_ids_for_model(&upstream_model);
+    let account_ids = state.config().account_ids_for_model(&upstream_model);
     let ordered = state
         .pool
         .order_ids_with_session(&account_ids, &upstream_model, session.as_deref());
@@ -795,7 +795,7 @@ pub async fn generate(State(state): State<AppState>, request: Request) -> Respon
             "no Command Code account available for this model",
         );
     }
-    let url = format!("{}/provider/v1/chat/completions", state.config.base_url);
+    let url = format!("{}/provider/v1/chat/completions", state.config().base_url);
     let mut last_error: Option<Response> = None;
 
     for account_id in ordered {
@@ -807,7 +807,7 @@ pub async fn generate(State(state): State<AppState>, request: Request) -> Respon
                 .client
                 .post(&url)
                 .header(header::CONTENT_TYPE, "application/json")
-                .bearer_auth(&account.api_key)
+                .bearer_auth(account.resolve_key())
                 .body(upstream_bytes.clone()),
         );
         match builder.send().await {
@@ -817,21 +817,40 @@ pub async fn generate(State(state): State<AppState>, request: Request) -> Respon
                 if status.is_success() {
                     state.pool.record_success_with_session(&account_id, session.as_deref());
                     if sse {
-                        let stream = response.bytes_stream();
+                        let raw = Box::pin(response.bytes_stream()) as crate::stream_guard::BoxByteStream;
+                        let stream = match crate::stream_guard::peek_stream(raw).await {
+                            Ok(stream) => stream,
+                            Err(error) => {
+                                let info = FailureInfo {
+                                    status: error.status,
+                                    retry_after_ms: None,
+                                    body: error.message.clone(),
+                                    message: None,
+                                };
+                                let classification = state.pool.record_failure(&account_id, &upstream_model, &info);
+                                let status_code = StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_GATEWAY);
+                                let message = crate::classify::redact_message(&error.message);
+                                if classification.is_some() {
+                                    last_error = Some(gemini_error(status_code, &message));
+                                    continue;
+                                }
+                                return gemini_error(status_code, &message);
+                            }
+                        };
                         let inner: Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>> =
-                            if state.config.features.usage {
+                            if state.config().features.usage {
                                 Box::pin(
-                                    UsageTapStream::new(Box::pin(stream), Some(state.pool.clone()), account_id.clone())
+                                    UsageTapStream::new(stream, Some(state.pool.clone()), account_id.clone())
                                         .with_context(upstream_model.clone(), "gemini"),
                                 )
                             } else {
-                                Box::pin(stream)
+                                stream
                             };
                         let converted = GeminiSseStream::new(inner, model);
                         return stream_response(converted);
                     }
                     let buffered = response.bytes().await.unwrap_or_default();
-                    if state.config.features.usage {
+                    if state.config().features.usage {
                         record_usage_body_event(&state.pool, &account_id, &buffered, &upstream_model, "gemini");
                     }
                     if streaming {

@@ -146,7 +146,7 @@ fn apply_request_headers(
         builder = builder.header(name.clone(), value.clone());
     }
     if let Some(account) = account {
-        builder = builder.bearer_auth(&account.api_key);
+        builder = builder.bearer_auth(account.resolve_key());
     }
     builder
 }
@@ -218,8 +218,8 @@ async fn health(State(state): State<AppState>) -> Response {
     Json(json!({
         "ok": true,
         "mode": "native",
-        "base_url": state.config.base_url,
-        "features": state.config.features,
+        "base_url": state.config().base_url,
+        "features": state.config().features,
     }))
     .into_response()
 }
@@ -234,7 +234,7 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
         .unwrap_or_else(|| path.clone());
     let headers = request.headers().clone();
     let policy = route_policy(method.as_str(), &path);
-    if state.config.native_audit {
+    if state.config().native_audit {
         eprintln!("[native-audit] {} {} -> {:?}", method.as_str(), path, policy);
     }
     let body = match to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {
@@ -249,7 +249,7 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
     let decoded_body = decode_request_body(&headers, &body).unwrap_or_else(|_| body.to_vec());
     let url = format!(
         "{}{}",
-        state.config.base_url,
+        state.config().base_url,
         if path_and_query.starts_with('/') {
             path_and_query.clone()
         } else {
@@ -271,7 +271,7 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
         };
     }
 
-    let account_ids = state.config.account_ids();
+    let account_ids = state.config().account_ids();
     if account_ids.is_empty() {
         return native_error(StatusCode::BAD_GATEWAY, "no Command Code account configured");
     }
@@ -279,7 +279,7 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
     if policy == RoutePolicy::Generation {
         let model = extract_model(&decoded_body);
         let session = extract_session(&headers, &decoded_body);
-        let generation_accounts = state.config.account_ids_for_model(&model);
+        let generation_accounts = state.config().account_ids_for_model(&model);
         let ordered = state
             .pool
             .order_ids_with_session(&generation_accounts, &model, session.as_deref());
@@ -295,19 +295,41 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
                 continue;
             };
             let builder = state.client.request(method.clone(), &url);
-            let builder = apply_request_headers(builder, &headers, Some(account));
+            let builder = apply_request_headers(builder, &headers, Some(&account));
             let builder = with_body(builder, &method, body.clone());
             match builder.send().await {
                 Ok(response) => {
                     let status = response.status();
                     let upstream_headers = response.headers().clone();
                     if status.is_success() {
+                        let raw = Box::pin(response.bytes_stream()) as crate::stream_guard::BoxByteStream;
+                        let stream = match crate::stream_guard::peek_stream(raw).await {
+                            Ok(stream) => stream,
+                            Err(error) => {
+                                let info = FailureInfo {
+                                    status: error.status,
+                                    retry_after_ms: None,
+                                    body: error.message.clone(),
+                                    message: None,
+                                };
+                                let classification = state.pool.record_failure(&account_id, &model, &info);
+                                let status_code = StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_GATEWAY);
+                                let message = crate::classify::redact_message(&error.message);
+                                if classification.is_some() {
+                                    eprintln!(
+                                        "[native] account {account_id} stream error ({}), rotating",
+                                        error.status
+                                    );
+                                    last_response = Some(native_error(status_code, &message));
+                                    continue;
+                                }
+                                return native_error(status_code, &message);
+                            }
+                        };
                         state.pool.record_success_with_session(&account_id, session.as_deref());
-                        let stream = response.bytes_stream();
-                        if state.config.features.usage {
-                            let tapped =
-                                UsageTapStream::new(Box::pin(stream), Some(state.pool.clone()), account_id.clone())
-                                    .with_context(model.clone(), "native");
+                        if state.config().features.usage {
+                            let tapped = UsageTapStream::new(stream, Some(state.pool.clone()), account_id.clone())
+                                .with_context(model.clone(), "native");
                             return forward_stream(status, &upstream_headers, false, tapped);
                         }
                         return forward_stream(status, &upstream_headers, false, stream);
@@ -361,7 +383,7 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
         return native_error(StatusCode::BAD_GATEWAY, "selected account is unavailable");
     };
     let builder = state.client.request(method.clone(), &url);
-    let builder = apply_request_headers(builder, &headers, Some(account));
+    let builder = apply_request_headers(builder, &headers, Some(&account));
     let builder = with_body(builder, &method, body);
     match builder.send().await {
         Ok(response) => {

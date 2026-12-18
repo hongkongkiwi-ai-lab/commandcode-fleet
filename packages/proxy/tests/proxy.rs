@@ -6,7 +6,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use commandcode_fleet_proxy::config::{Account, Config, Features};
+use commandcode_fleet_proxy::config::{Account, Config, Features, KeySource};
 use commandcode_fleet_proxy::native;
 use commandcode_fleet_proxy::pool::Pool;
 use commandcode_fleet_proxy::server::{app, AppState};
@@ -41,12 +41,14 @@ fn two_accounts() -> Vec<Account> {
             label: "First".to_string(),
             api_key: "bad-key".to_string(),
             models: Vec::new(),
+            source: KeySource::Literal,
         },
         Account {
             id: "second".to_string(),
             label: "Second".to_string(),
             api_key: "good-key".to_string(),
             models: Vec::new(),
+            source: KeySource::Literal,
         },
     ]
 }
@@ -57,6 +59,7 @@ fn account(id: &str, key: &str) -> Account {
         label: id.to_string(),
         api_key: key.to_string(),
         models: Vec::new(),
+        source: KeySource::Literal,
     }
 }
 

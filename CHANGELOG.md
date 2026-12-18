@@ -28,6 +28,7 @@ All notable changes to this repository are documented here. The project follows 
 - **Packaging**: Dockerfile/compose, systemd/launchd templates, release binary builds for Linux/macOS/Windows; harness recipes and expanded docs.
 - Full proxy mode/endpoint/feature documentation in `packages/proxy/README.md` and the root README.
 - Distribution: `commandcode-fleet-cli` npx launcher package, Homebrew formula template, event-log rotation, separate reasoning-token pricing, and DSH embedded usage totals.
+- **Reliability & ops**: first-chunk streaming error detection/failover via a replayable stream guard across protocol, Gemini, Ollama, and native streams; per-model usage breakdown in the pool ledger and `GET /usage`; env/file/CLI-auth credential keys re-resolved per request; `SIGHUP` + `POST /api/reload` hot config/account reload; `setup <client>` config printer; `doctor --live` upstream checks; env-gated live endpoint tests; dashboard account action buttons; release SHA-256 checksums and Docker build CI.
 
 ## [0.1.0] - 2026-12-16
 

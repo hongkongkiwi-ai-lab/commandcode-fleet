@@ -1,0 +1,9 @@
+.git
+.commandcode
+.github
+node_modules
+**/node_modules
+**/target
+packages/proxy/target
+dist
+*.log

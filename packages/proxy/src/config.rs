@@ -5,6 +5,15 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// Where an account's API key comes from; dynamic sources re-resolve per request.
+#[derive(Clone, Debug)]
+pub enum KeySource {
+    Literal,
+    File(PathBuf),
+    Env(String),
+    CliAuth(PathBuf),
+}
+
 /// One Command Code account the proxy can rotate through.
 #[derive(Clone)]
 pub struct Account {
@@ -13,6 +22,58 @@ pub struct Account {
     pub api_key: String,
     /// Optional allowlist of model IDs this account may serve; empty = all.
     pub models: Vec<String>,
+    pub source: KeySource,
+}
+
+fn valid_key(raw: &str) -> Option<String> {
+    let key = raw.trim();
+    if key.is_empty() || !key.is_ascii() || key.chars().any(|c| c.is_control() || c == ' ') {
+        return None;
+    }
+    Some(key.to_string())
+}
+
+pub fn read_cli_auth_key(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    fn find_key(value: &serde_json::Value, depth: usize) -> Option<String> {
+        if depth > 4 {
+            return None;
+        }
+        match value {
+            serde_json::Value::Object(map) => {
+                for field in ["apiKey", "api_key", "key", "token", "accessToken", "access_token"] {
+                    if let Some(text) = map.get(field).and_then(serde_json::Value::as_str) {
+                        if let Some(key) = valid_key(text) {
+                            return Some(key);
+                        }
+                    }
+                }
+                if let Some(provider) = map.get("commandcode").or_else(|| map.get("commandCode")) {
+                    if let Some(found) = find_key(provider, depth + 1) {
+                        return Some(found);
+                    }
+                }
+                map.values().find_map(|child| find_key(child, depth + 1))
+            }
+            serde_json::Value::Array(items) => items.iter().find_map(|child| find_key(child, depth + 1)),
+            _ => None,
+        }
+    }
+    find_key(&value, 0)
+}
+
+impl Account {
+    /// Resolve the current key, reloading file/env/CLI-auth sources when configured.
+    pub fn resolve_key(&self) -> String {
+        let candidate = match &self.source {
+            KeySource::Literal => None,
+            KeySource::File(path) => fs::read_to_string(path).ok().and_then(|raw| valid_key(&raw)),
+            KeySource::Env(name) => env::var(name).ok().and_then(|raw| valid_key(&raw)),
+            KeySource::CliAuth(path) => read_cli_auth_key(path),
+        };
+        candidate.unwrap_or_else(|| self.api_key.clone())
+    }
 }
 
 impl std::fmt::Debug for Account {
@@ -276,39 +337,13 @@ pub fn default_config_path() -> PathBuf {
 
 fn cli_account_from_auth_file() -> Option<Account> {
     let path = home_dir().join(".commandcode").join("auth.json");
-    let raw = fs::read_to_string(path).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    fn find_key(value: &serde_json::Value, depth: usize) -> Option<String> {
-        if depth > 4 {
-            return None;
-        }
-        match value {
-            serde_json::Value::Object(map) => {
-                for field in ["apiKey", "api_key", "key", "token", "accessToken", "access_token"] {
-                    if let Some(text) = map.get(field).and_then(serde_json::Value::as_str) {
-                        let trimmed = text.trim();
-                        if !trimmed.is_empty() && trimmed.is_ascii() {
-                            return Some(trimmed.to_string());
-                        }
-                    }
-                }
-                if let Some(provider) = map.get("commandcode").or_else(|| map.get("commandCode")) {
-                    if let Some(found) = find_key(provider, depth + 1) {
-                        return Some(found);
-                    }
-                }
-                map.values().find_map(|child| find_key(child, depth + 1))
-            }
-            serde_json::Value::Array(items) => items.iter().find_map(|child| find_key(child, depth + 1)),
-            _ => None,
-        }
-    }
-    let key = find_key(&value, 0)?;
+    let key = read_cli_auth_key(&path)?;
     Some(Account {
         id: "commandcode-cli".to_string(),
         label: "Command Code CLI".to_string(),
         api_key: key,
         models: Vec::new(),
+        source: KeySource::CliAuth(path),
     })
 }
 
@@ -366,41 +401,43 @@ impl Config {
 
         let mut accounts = Vec::new();
         for entry in file.accounts {
-            let key = if let Some(value) = entry.api_key {
-                value
+            let (key, source) = if let Some(value) = entry.api_key {
+                (value, KeySource::Literal)
             } else if let Some(path) = entry.api_key_file.as_deref() {
                 let expanded = if let Some(rest) = path.strip_prefix("~/") {
                     home_dir().join(rest)
                 } else {
                     PathBuf::from(path)
                 };
-                fs::read_to_string(&expanded).map_err(|error| {
+                let raw = fs::read_to_string(&expanded).map_err(|error| {
                     format!(
                         "account {}: failed to read apiKeyFile {}: {error}",
                         entry.id,
                         expanded.display()
                     )
-                })?
+                })?;
+                (raw, KeySource::File(expanded))
             } else {
                 let env_name = entry
                     .api_key_env
                     .clone()
                     .unwrap_or_else(|| "COMMANDCODE_API_KEY".to_string());
-                env::var(&env_name)
-                    .map_err(|_| format!("account {}: environment variable {env_name} is not set", entry.id))?
+                let raw = env::var(&env_name)
+                    .map_err(|_| format!("account {}: environment variable {env_name} is not set", entry.id))?;
+                (raw, KeySource::Env(env_name))
             };
-            let key = key.trim().to_string();
-            if key.is_empty() || !key.is_ascii() || key.chars().any(|c| c.is_control() || c == ' ') {
+            let Some(key) = valid_key(&key) else {
                 return Err(format!(
                     "account {}: API key is empty or contains characters that cannot be sent in an HTTP header",
                     entry.id
                 ));
-            }
+            };
             accounts.push(Account {
                 id: entry.id.clone(),
                 label: entry.label.unwrap_or_else(|| entry.id.clone()),
                 api_key: key,
                 models: entry.models,
+                source,
             });
         }
         if accounts.is_empty() {
@@ -581,5 +618,25 @@ mod tests {
         assert_eq!(config.pricing["upstream-model"].reasoning_per_million, Some(6.0));
         assert_eq!(config.account_ids_for_model("upstream-model"), vec!["main"]);
         assert!(config.account_ids_for_model("other-model").is_empty());
+    }
+
+    #[test]
+    fn file_backed_account_refreshes_key_without_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("key.txt");
+        std::fs::write(&key_path, "first-key\n").unwrap();
+        let config_path = dir.path().join("proxy.json");
+        std::fs::write(
+            &config_path,
+            serde_json::json!({
+                "accounts": [{"id": "file", "apiKeyFile": key_path}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let config = Config::load(Some(&config_path)).unwrap();
+        assert_eq!(config.accounts[0].resolve_key(), "first-key");
+        std::fs::write(&key_path, "second-key").unwrap();
+        assert_eq!(config.accounts[0].resolve_key(), "second-key");
     }
 }

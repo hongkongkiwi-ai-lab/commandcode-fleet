@@ -15,10 +15,10 @@ fn print_help() {
     println!(
         "commandcode-fleet {}\n\n\
 Local multi-account Command Code provider + proxy.\n\n\
-Usage:\n  commandcode-fleet [options]\n  commandcode-fleet warp [options] -- <command> [args...]\n  commandcode-fleet status|accounts|usage|metrics|doctor [options]\n  commandcode-fleet use|enable|disable|reset <account-id> [options]\n  commandcode-fleet stats [--file <events.jsonl>] [--json]\n  commandcode-fleet init [config-path] [--force]\n\n\
+Usage:\n  commandcode-fleet [options]\n  commandcode-fleet warp [options] -- <command> [args...]\n  commandcode-fleet status|accounts|usage|metrics|doctor [options]\n  commandcode-fleet use|enable|disable|reset <account-id> [options]\n  commandcode-fleet stats [--file <events.jsonl>] [--json]\n  commandcode-fleet init [config-path] [--force]\n  commandcode-fleet setup <opencode|dsh|command-code|claude|codex|gemini|ollama> [--config <path>]\n\n\
 Server options:\n  --config <path>        Config JSON (default ~/.config/commandcode-fleet/proxy.json)\n  --state <path>         State JSON (default ~/.cache/commandcode-fleet/proxy/state.json)\n  --host <host>          Override protocol listen host\n  --port <port>          Override protocol listen port (default 8787)\n  --native-host <host>   Override native passthrough listen host (default protocol host)\n  --native-port <port>   Native passthrough port (default 8788; 0 disables)\n  --enable <features>    Enable comma-separated features (applies after config/env)\n  --disable <features>   Disable comma-separated features\n  -h, --help             Show this help\n  -V, --version          Show version\n\n\
 Warp options:\n  --config <path>        Config JSON used to resolve listen ports\n  --protocol-url <url>   Override protocol URL passed to the child client\n  --native-url <url>     Override native URL passed to the child client\n  --auto-start           Start the proxy daemon when it is not reachable\n  -- <command> [args...] Run a client with proxy environment variables\n\n\
-Management options:\n  --config <path>        Config JSON used to resolve the local proxy URL\n  --url <url>            Proxy protocol URL (default from config or http://127.0.0.1:8787)\n  --token <token>        Client token (default from config/env)\n\n\
+Management options:\n  --config <path>        Config JSON used to resolve the local proxy URL\n  --url <url>            Proxy protocol URL (default from config or http://127.0.0.1:8787)\n  --token <token>        Client token (default from config/env)\n  --live                 For doctor: verify upstream auth, models, and usage summary\n\n\
 Features:\n  anthropic  POST /v1/messages, /v1/messages/count_tokens\n  openai     POST /v1/chat/completions, /v1/responses, /v1/embeddings, GET /v1/models\n  gemini     POST /v1beta/models/{{model}}:generateContent / :streamGenerateContent, GET /v1beta/models\n  ollama     POST /api/chat, /api/generate, /api/embed, /api/embeddings, /api/show, GET /api/tags\n  native     Transparent Command Code passthrough listener\n  usage      Per-account usage ledger + GET /usage\n  usage_poll Background /v1/usage/summary polling\n  all        Every feature\n\n\
 Environment:\n  COMMANDCODE_API_KEYS / COMMANDCODE_API_KEY   Keys when no config file is used\n  COMMANDCODE_FLEET_PROXY_HOST / _PORT          Protocol listener\n  COMMANDCODE_FLEET_NATIVE_HOST / _PORT         Native listener\n  COMMANDCODE_FLEET_FEATURES                    Comma-separated enabled feature set\n  COMMANDCODE_FLEET_CLIENT_TOKEN                Require this token on proxy endpoints\n  COMMANDCODE_FLEET_NATIVE_AUDIT                Log native route policies (1/true)\n  COMMANDCODE_FLEET_EVENTS_LOG                  Append usage events (default true)\n  COMMANDCODE_FLEET_STATE_DIR                   Override cache state root\n  COMMANDCODE_FLEET_USAGE_POLL_INTERVAL_SECS    Usage poll interval (default 300)\n  XDG_CACHE_HOME / XDG_CONFIG_HOME",
         env!("CARGO_PKG_VERSION")
@@ -215,6 +215,7 @@ struct ManagementArgs {
     file: Option<PathBuf>,
     json: bool,
     force: bool,
+    live: bool,
     positional: Vec<String>,
 }
 
@@ -241,6 +242,7 @@ fn parse_management_args(args: &[String]) -> Result<ManagementArgs, String> {
             }
             "--json" => parsed.json = true,
             "--force" => parsed.force = true,
+            "--live" => parsed.live = true,
             "-h" | "--help" => {
                 print_help();
                 std::process::exit(0);
@@ -362,6 +364,7 @@ async fn management_command(command: &str, args: &[String]) -> Result<(), String
         }
         "stats" => stats_command(&parsed),
         "init" => init_command(&parsed),
+        "setup" => setup_command(&parsed),
         "doctor" => doctor_command(&parsed).await,
         other => Err(format!("unknown command: {other} (try --help)")),
     }
@@ -415,6 +418,87 @@ fn stats_command(args: &ManagementArgs) -> Result<(), String> {
                 );
             }
         }
+    }
+    Ok(())
+}
+
+fn setup_command(args: &ManagementArgs) -> Result<(), String> {
+    let target = args
+        .positional
+        .first()
+        .ok_or("setup requires a target: opencode|dsh|command-code|claude|codex|gemini|ollama")?
+        .to_ascii_lowercase();
+    let config = Config::load(args.config_path.as_deref()).ok();
+    let host = config.as_ref().map(|c| c.host.as_str()).unwrap_or("127.0.0.1");
+    let port = config.as_ref().map(|c| c.port).unwrap_or(8787);
+    let native_host = config.as_ref().map(|c| c.native_host.as_str()).unwrap_or(host);
+    let native_port = config.as_ref().map(|c| c.native_port).unwrap_or(8788);
+    let protocol = local_url(host, port);
+    let native = local_url(native_host, native_port);
+    let token = config.as_ref().and_then(|c| c.client_token.clone()).or_else(|| {
+        env::var("COMMANDCODE_FLEET_CLIENT_TOKEN")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    });
+    let key = token.clone().unwrap_or_else(|| "dummy".to_string());
+    match target.as_str() {
+        "opencode" => {
+            let mut options = serde_json::Map::new();
+            options.insert("providers".to_string(), json!(["commandcode"]));
+            options.insert("proxyUrl".to_string(), json!(native));
+            options.insert("protocolUrl".to_string(), json!(protocol));
+            if let Some(token) = token.as_ref() {
+                options.insert("proxyToken".to_string(), json!(token));
+            }
+            let snippet = json!({
+                "plugins": [
+                    { "package": "commandcode-fleet-opencode", "options": options }
+                ]
+            });
+            println!("OpenCode setup:");
+            println!("1. opencode plugin add commandcode-fleet-opencode");
+            println!("2. Merge into ~/.config/opencode/opencode.json:");
+            println!("{}", serde_json::to_string_pretty(&snippet).unwrap_or_default());
+            println!(
+                "3. Keep a dummy `commandcode` credential present (`opencode auth login commandcode`), then restart OpenCode."
+            );
+            println!("   Or point a custom OpenAI-compatible provider at {protocol}/v1 with key dummy.");
+        }
+        "dsh" => {
+            println!("DSH setup:");
+            println!("1. dsh plugin --profile web add commandcode-fleet-dsh");
+            println!("2. Add to the profile cordis.patch.yml:");
+            println!(
+                "- id: commandcode-go-provider\n  name: commandcode-fleet-dsh\n  config:\n    proxyUrl: {native}\n    baseURL: https://api.commandcode.ai"
+            );
+        }
+        "command-code" => {
+            println!("export COMMANDCODE_SANDBOX=true");
+            println!("export COMMANDCODE_API_URL={native}");
+            println!("export COMMANDCODE_API_KEY={key}");
+        }
+        "claude" => {
+            println!("export ANTHROPIC_BASE_URL={protocol}");
+            println!("export ANTHROPIC_API_KEY={key}");
+            println!("# or: commandcode-fleet warp -- claude");
+        }
+        "codex" => {
+            println!("export OPENAI_BASE_URL={protocol}/v1");
+            println!("export OPENAI_API_KEY={key}");
+            println!("# or: commandcode-fleet warp -- codex");
+        }
+        "gemini" => {
+            println!("export GOOGLE_GEMINI_BASE_URL={protocol}");
+            println!("export GOOGLE_GENAI_BASE_URL={protocol}");
+            println!("export GEMINI_API_BASE_URL={protocol}");
+            println!("export GEMINI_API_KEY={key}");
+        }
+        "ollama" => {
+            println!("export OLLAMA_HOST={protocol}");
+            println!("# or: commandcode-fleet warp -- ollama run <model>");
+        }
+        other => return Err(format!("unknown setup target: {other}")),
     }
     Ok(())
 }
@@ -540,6 +624,55 @@ async fn doctor_command(args: &ManagementArgs) -> Result<(), String> {
         ),
         Err(error) => println!("proxy: unreachable at {} ({error})", target.base_url),
     }
+    if args.live {
+        let config = config_result?;
+        let account = config
+            .accounts
+            .first()
+            .ok_or("live check requires at least one configured account")?;
+        let key = account.resolve_key();
+        let base = config.base_url.trim_end_matches('/');
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let models_response = commandcode_fleet_proxy::cli_headers::apply(
+            client.get(format!("{base}/provider/v1/models")).bearer_auth(&key),
+        )
+        .send()
+        .await
+        .map_err(|error| format!("live models check failed: {error}"))?;
+        if !models_response.status().is_success() {
+            return Err(format!(
+                "live models check failed: HTTP {}",
+                models_response.status().as_u16()
+            ));
+        }
+        let models: Value = models_response.json().await.unwrap_or(Value::Null);
+        let count = models
+            .get("data")
+            .and_then(Value::as_array)
+            .or_else(|| models.get("models").and_then(Value::as_array))
+            .map(Vec::len);
+        println!(
+            "live models: ok{}",
+            count.map(|n| format!(" ({n} models)")).unwrap_or_default()
+        );
+        let usage_response = commandcode_fleet_proxy::cli_headers::apply(
+            client.get(format!("{base}/v1/usage/summary")).bearer_auth(&key),
+        )
+        .send()
+        .await
+        .map_err(|error| format!("live usage summary check failed: {error}"))?;
+        if !usage_response.status().is_success() {
+            return Err(format!(
+                "live usage summary check failed: HTTP {}",
+                usage_response.status().as_u16()
+            ));
+        }
+        println!("live usage summary: ok");
+        println!("live auth: ok (account {})", account.id);
+    }
     Ok(())
 }
 
@@ -566,6 +699,7 @@ async fn run() -> Result<(), String> {
                     | "reset"
                     | "stats"
                     | "init"
+                    | "setup"
                     | "doctor"
             ) =>
         {
@@ -696,14 +830,15 @@ async fn run() -> Result<(), String> {
     let client = builder
         .build()
         .map_err(|error| format!("failed to build HTTP client: {error}"))?;
-    let state = AppState::new(config, pool.clone(), client.clone());
+    let reload_path = Some(config_path.clone().unwrap_or_else(default_config_path));
+    let state = AppState::new(config, pool.clone(), client.clone()).with_config_path(reload_path);
 
     let protocol_listener = tokio::net::TcpListener::bind(&protocol_address)
         .await
         .map_err(|error| format!("failed to bind {protocol_address}: {error}"))?;
 
-    let native_task = if state.config.features.native && state.config.native_port > 0 {
-        let native_address = format!("{}:{}", state.config.native_host, state.config.native_port);
+    let native_task = if state.config().features.native && state.config().native_port > 0 {
+        let native_address = format!("{}:{}", state.config().native_host, state.config().native_port);
         let native_listener = tokio::net::TcpListener::bind(&native_address)
             .await
             .map_err(|error| format!("failed to bind {native_address}: {error}"))?;
@@ -721,8 +856,24 @@ async fn run() -> Result<(), String> {
         None
     };
 
-    if state.config.features.usage && state.config.features.usage_poll {
-        usage::spawn_usage_poller(state.config.clone(), pool, client);
+    if state.config().features.usage && state.config().features.usage_poll {
+        usage::spawn_usage_poller(state.config(), pool, client);
+    }
+
+    #[cfg(unix)]
+    {
+        let reload_state = state.clone();
+        tokio::spawn(async move {
+            use tokio::signal::unix::{signal, SignalKind};
+            if let Ok(mut stream) = signal(SignalKind::hangup()) {
+                while stream.recv().await.is_some() {
+                    match reload_state.reload() {
+                        Ok(()) => eprintln!("[proxy] config reloaded from disk"),
+                        Err(error) => eprintln!("[proxy] config reload failed: {error}"),
+                    }
+                }
+            }
+        });
     }
 
     println!("commandcode-fleet listening on http://{protocol_address}");

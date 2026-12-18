@@ -647,7 +647,7 @@ async fn handle(state: AppState, request: Request, mode: Mode) -> Response {
     else {
         return ollama_error(StatusCode::BAD_REQUEST, "missing model");
     };
-    let upstream_model = state.config.map_model(&model).to_string();
+    let upstream_model = state.config().map_model(&model).to_string();
     let mut value = value;
     if upstream_model != model {
         if let Some(map) = value.as_object_mut() {
@@ -669,7 +669,7 @@ async fn handle(state: AppState, request: Request, mode: Mode) -> Response {
     };
     let upstream_bytes = serde_json::to_vec(&upstream_body).unwrap_or_default();
 
-    let account_ids = state.config.account_ids_for_model(&upstream_model);
+    let account_ids = state.config().account_ids_for_model(&upstream_model);
     let ordered = state
         .pool
         .order_ids_with_session(&account_ids, &upstream_model, session.as_deref());
@@ -679,7 +679,7 @@ async fn handle(state: AppState, request: Request, mode: Mode) -> Response {
             "no Command Code account available for this model",
         );
     }
-    let url = format!("{}/provider/v1/chat/completions", state.config.base_url);
+    let url = format!("{}/provider/v1/chat/completions", state.config().base_url);
     let mut last_error: Option<Response> = None;
 
     for account_id in ordered {
@@ -691,7 +691,7 @@ async fn handle(state: AppState, request: Request, mode: Mode) -> Response {
                 .client
                 .post(&url)
                 .header(header::CONTENT_TYPE, "application/json")
-                .bearer_auth(&account.api_key)
+                .bearer_auth(account.resolve_key())
                 .body(upstream_bytes.clone()),
         );
         match builder.send().await {
@@ -701,20 +701,39 @@ async fn handle(state: AppState, request: Request, mode: Mode) -> Response {
                 if status.is_success() {
                     state.pool.record_success_with_session(&account_id, session.as_deref());
                     if stream {
-                        let stream = response.bytes_stream();
+                        let raw = Box::pin(response.bytes_stream()) as crate::stream_guard::BoxByteStream;
+                        let stream = match crate::stream_guard::peek_stream(raw).await {
+                            Ok(stream) => stream,
+                            Err(error) => {
+                                let info = FailureInfo {
+                                    status: error.status,
+                                    retry_after_ms: None,
+                                    body: error.message.clone(),
+                                    message: None,
+                                };
+                                let classification = state.pool.record_failure(&account_id, &upstream_model, &info);
+                                let status_code = StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_GATEWAY);
+                                let message = crate::classify::redact_message(&error.message);
+                                if classification.is_some() {
+                                    last_error = Some(ollama_error(status_code, &message));
+                                    continue;
+                                }
+                                return ollama_error(status_code, &message);
+                            }
+                        };
                         let inner: Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>> =
-                            if state.config.features.usage {
+                            if state.config().features.usage {
                                 Box::pin(
-                                    UsageTapStream::new(Box::pin(stream), Some(state.pool.clone()), account_id.clone())
+                                    UsageTapStream::new(stream, Some(state.pool.clone()), account_id.clone())
                                         .with_context(upstream_model.clone(), mode_label),
                                 )
                             } else {
-                                Box::pin(stream)
+                                stream
                             };
                         return ndjson_response(OllamaNdjsonStream::new(inner, &model, mode));
                     }
                     let buffered = response.bytes().await.unwrap_or_default();
-                    if state.config.features.usage {
+                    if state.config().features.usage {
                         record_usage_body_event(&state.pool, &account_id, &buffered, &upstream_model, mode_label);
                     }
                     let upstream_json: Value = match serde_json::from_slice(&buffered) {
@@ -935,9 +954,9 @@ async fn handle_embeddings(state: AppState, request: Request, legacy: bool) -> R
     let Some(input) = input else {
         return ollama_error(StatusCode::BAD_REQUEST, "missing prompt or input");
     };
-    let upstream_model = state.config.map_model(model).to_string();
+    let upstream_model = state.config().map_model(model).to_string();
     let upstream_bytes = serde_json::to_vec(&json!({"model": upstream_model, "input": input})).unwrap_or_default();
-    let account_ids = state.config.account_ids_for_model(&upstream_model);
+    let account_ids = state.config().account_ids_for_model(&upstream_model);
     let ordered = state
         .pool
         .order_ids_with_session(&account_ids, &upstream_model, session.as_deref());
@@ -947,7 +966,7 @@ async fn handle_embeddings(state: AppState, request: Request, legacy: bool) -> R
             "no Command Code account available for this model",
         );
     }
-    let url = format!("{}/provider/v1/embeddings", state.config.base_url);
+    let url = format!("{}/provider/v1/embeddings", state.config().base_url);
     let mut last_error: Option<Response> = None;
     for account_id in ordered {
         let Some(account) = state.account(&account_id) else {
@@ -958,7 +977,7 @@ async fn handle_embeddings(state: AppState, request: Request, legacy: bool) -> R
                 .client
                 .post(&url)
                 .header(header::CONTENT_TYPE, "application/json")
-                .bearer_auth(&account.api_key)
+                .bearer_auth(account.resolve_key())
                 .body(upstream_bytes.clone()),
         );
         match builder.send().await {
@@ -968,7 +987,7 @@ async fn handle_embeddings(state: AppState, request: Request, legacy: bool) -> R
                 if status.is_success() {
                     state.pool.record_success_with_session(&account_id, session.as_deref());
                     let buffered = response.bytes().await.unwrap_or_default();
-                    if state.config.features.usage {
+                    if state.config().features.usage {
                         record_usage_body_event(
                             &state.pool,
                             &account_id,
