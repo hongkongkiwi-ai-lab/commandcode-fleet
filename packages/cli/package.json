@@ -1,6 +1,6 @@
 {
   "name": "commandcode-fleet-cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "npx launcher for the commandcode-fleet multi-account Command Code provider and proxy",
   "type": "module",
   "bin": {

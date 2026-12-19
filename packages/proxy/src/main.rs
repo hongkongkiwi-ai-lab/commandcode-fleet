@@ -30,8 +30,16 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+fn main() {
+    // With no subcommand the proxy runs as a server.
+    let interactive = env::args_os()
+        .nth(1)
+        .is_some_and(|arg| !arg.to_string_lossy().starts_with('-'));
+    friendly_crash::builder!().interactive(interactive).run(run_cli);
+}
+
 #[tokio::main]
-async fn main() {
+async fn run_cli() {
     if let Err(error) = run().await {
         eprintln!("commandcode-fleet: {error}");
         std::process::exit(1);

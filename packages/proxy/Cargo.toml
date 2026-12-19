@@ -1,6 +1,6 @@
 [package]
 name = "commandcode-fleet-proxy"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Multi-account Command Code provider (Anthropic/OpenAI/Gemini/Ollama) and native passthrough proxy with sticky failover, usage ledger and feature toggles"
@@ -20,6 +20,7 @@ axum = { version = "0.8", features = ["http2"] }
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 flate2 = "1"
+friendly-crash = "0.1"
 futures-util = "0.3"
 rcgen = "0.13.2"
 regex = "1"

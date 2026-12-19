@@ -1,7 +1,7 @@
 {
   "name": "commandcode-fleet",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Multi-account Command Code provider plugins + native proxy with sticky failover for OpenCode, DeepSeek Harness (DSH), Command Code CLI and OpenAI/Anthropic/Gemini/Ollama clients",
   "packageManager": "pnpm@11.13.1",
   "scripts": {

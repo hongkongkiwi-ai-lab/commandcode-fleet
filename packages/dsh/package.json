@@ -1,6 +1,6 @@
 {
   "name": "commandcode-fleet-dsh",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Multi-account Command Code Go provider for DeepSeek Harness (DSH) with sticky automatic failover",
   "type": "module",
   "main": "lib/index.js",

@@ -2,6 +2,13 @@
 
 All notable changes to this repository are documented here. The project follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-20
+
+### Added
+
+- Offer a prefilled GitHub issue when a Rust panic escapes the CLI. Review the draft before submitting. Panic messages and backtraces stay out of the link.
+- Save a local crash report and suppress interactive prompts in proxy server mode.
+
 ## [0.2.0] - 2026-12-17
 
 ### Changed
