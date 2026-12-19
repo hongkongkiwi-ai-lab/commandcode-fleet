@@ -41,6 +41,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - name: Publish npm packages
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
             echo "NPM_TOKEN is not configured; skipping npm publish"
@@ -49,8 +52,6 @@ jobs:
           pnpm --filter commandcode-fleet-opencode publish --no-git-checks --access public --provenance
           pnpm --filter commandcode-fleet-dsh publish --no-git-checks --access public --provenance
           pnpm --filter commandcode-fleet-cli publish --no-git-checks --access public --provenance
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   cargo:
     name: Publish Rust crate
@@ -63,6 +64,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked
       - name: Publish crate
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
