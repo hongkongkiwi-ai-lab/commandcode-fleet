@@ -1,4 +1,6 @@
-# commandcode-fleet
+![Agents  /  Routing · Account failover](.github/readme.svg)
+
+# Command Code Fleet
 
 [![CI](https://github.com/hongkongkiwi-ai-lab/commandcode-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/hongkongkiwi-ai-lab/commandcode-fleet/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -6,9 +8,11 @@
 [![DeepSeek Harness](https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.x-4d6bfe)](https://github.com/jiesou/dsh-commandcode-go-provider)
 [![Rust](https://img.shields.io/badge/proxy-Rust-orange)](./packages/proxy)
 
-**Use every Command Code account you pay for — sticky automatic failover across accounts for OpenCode, DeepSeek Harness (DSH), Command Code's own CLI, and any Anthropic/OpenAI/Gemini/Ollama-compatible client.**
+**Keep a coding session on one Command Code account until it needs to switch. Fleet retries eligible failures on another available account.**
 
-Command Code subscriptions have 5-hour and weekly windows and per-model plan gates. Rather than running one account dry while others sit idle, these packages drain the **current** account until it fails, then rotate to the next healthy account with the same provider, model, endpoint, headers and body — only the credential changes.
+[Quick start](#quick-start) · [Routing rules](#how-failover-works) · [Failure handling](#failure-handling) · [Security](#security-model)
+
+Choose the OpenCode or DeepSeek Harness plugin for a direct integration. Use the Rust proxy for Command Code CLI or clients that speak the Anthropic, OpenAI, Gemini or Ollama APIs.
 
 | Package | Harness | Runtime | Status |
 |---|---|---|---|
@@ -39,7 +43,7 @@ Command Code subscriptions have 5-hour and weekly windows and per-model plan gat
 - [State files](#state-files)
 - [OpenCode plugin](#opencode-plugin)
 - [DeepSeek Harness (DSH) plugin](#deepseek-harness-dsh-plugin)
-- [Rust proxy (any harness)](#rust-proxy-any-harness)
+- [Rust proxy (any harness)](#rust-proxy-provider--transparent-proxy)
 - [Configuration reference](#configuration-reference)
 - [Security model](#security-model)
 - [Development](#development)
