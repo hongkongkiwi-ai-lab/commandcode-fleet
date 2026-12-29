@@ -21,6 +21,6 @@
     "check:all": "pnpm check && pnpm proxy:check"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11"
+    "@biomejs/biome": "^2.6.12"
   }
 }

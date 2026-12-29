@@ -64,28 +64,28 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.1 <5",
-    "@deepseek-ai/cordis-plugin-loader": "~1.0.5",
+    "@deepseek-ai/cordis-plugin-loader": "~1.2.1",
     "@deepseek-ai/dsh-attachment": ">=0.2.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-credentials": ">=0.2.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-launch-environment": ">=0.2.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-timeout": ">=0.2.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-util-values": ">=0.2.0-rc.2 <0.4.0",
-    "@deepseek-ai/schemastery": "^3.18.3"
+    "@deepseek-ai/schemastery": "^3.20.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.0.5",
-    "@deepseek-ai/cordis-plugin-loader": "~1.0.5",
-    "@deepseek-ai/cosmokit": "1.10.0",
-    "@deepseek-ai/dsh-attachment": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-credentials": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-launch-environment": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-llm": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-timeout": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-util-values": "0.2.1-rc.2",
-    "@deepseek-ai/schemastery": "^3.18.3",
-    "@types/node": "^22.20.1",
-    "typescript": "^5.9.3"
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/cordis-plugin-loader": "~1.2.1",
+    "@deepseek-ai/cosmokit": "1.10.1",
+    "@deepseek-ai/dsh-attachment": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-credentials": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-launch-environment": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-llm": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-timeout": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-util-values": "0.2.1-rc.5",
+    "@deepseek-ai/schemastery": "^3.20.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
   },
   "homepage": "https://github.com/hongkongkiwi-ai-lab/commandcode-fleet/tree/main/packages/dsh",
   "bugs": {
