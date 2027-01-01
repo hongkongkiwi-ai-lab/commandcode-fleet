@@ -120,6 +120,10 @@ async fn live_commandcode_endpoints() {
         let chat_response = cli_headers::apply(
             client
                 .post(format!("{base}/provider/v1/chat/completions"))
+                .header(
+                    commandcode_fleet_proxy::session::UPSTREAM_SESSION_HEADER,
+                    "fleet-live-chat",
+                )
                 .bearer_auth(&key)
                 .json(&chat_body),
         )
@@ -143,6 +147,10 @@ async fn live_commandcode_endpoints() {
         let stream_response = cli_headers::apply(
             client
                 .post(format!("{base}/provider/v1/chat/completions"))
+                .header(
+                    commandcode_fleet_proxy::session::UPSTREAM_SESSION_HEADER,
+                    "fleet-live-stream",
+                )
                 .bearer_auth(&key)
                 .json(&stream_body),
         )
@@ -181,6 +189,10 @@ async fn live_commandcode_endpoints() {
         let messages_response = cli_headers::apply(
             client
                 .post(format!("{base}/provider/v1/messages"))
+                .header(
+                    commandcode_fleet_proxy::session::UPSTREAM_SESSION_HEADER,
+                    "fleet-live-messages",
+                )
                 .bearer_auth(&key)
                 .json(&messages_body),
         )

@@ -774,6 +774,7 @@ pub async fn generate(State(state): State<AppState>, request: Request) -> Respon
         Err(error) => return gemini_error(StatusCode::BAD_REQUEST, &error),
     };
     let session = extract_session(&headers, &body);
+    let upstream_session = crate::session::upstream_session_id(session.as_deref());
     let value: Value = match serde_json::from_slice(&body) {
         Ok(value) => value,
         Err(error) => return gemini_error(StatusCode::BAD_REQUEST, &format!("invalid JSON body: {error}")),
@@ -809,7 +810,8 @@ pub async fn generate(State(state): State<AppState>, request: Request) -> Respon
                 .header(header::CONTENT_TYPE, "application/json")
                 .bearer_auth(account.resolve_key())
                 .body(upstream_bytes.clone()),
-        );
+        )
+        .header(crate::session::UPSTREAM_SESSION_HEADER, &upstream_session);
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();

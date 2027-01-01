@@ -82,7 +82,7 @@ fn ensure_ca_in(dir: &Path) -> Result<(KeyPair, rcgen::Certificate), String> {
     Ok((key, cert))
 }
 
-fn leaf_certificate(issuer: &rcgen::Certificate, ca_key: &KeyPair) -> Result<(rcgen::Certificate, KeyPair), String> {
+fn leaf_certificate(ca_key: &KeyPair) -> Result<(rcgen::Certificate, KeyPair), String> {
     let mut params = CertificateParams::new(vec![
         "api.commandcode.ai".to_string(),
         "commandcode.ai".to_string(),
@@ -99,17 +99,16 @@ fn leaf_certificate(issuer: &rcgen::Certificate, ca_key: &KeyPair) -> Result<(rc
     params.is_ca = IsCa::NoCa;
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     params.use_authority_key_identifier_extension = true;
+    let issuer = rcgen::Issuer::new(ca_issuer_params()?, ca_key);
     let key = KeyPair::generate().map_err(|error| error.to_string())?;
-    let cert = params
-        .signed_by(&key, issuer, ca_key)
-        .map_err(|error| error.to_string())?;
+    let cert = params.signed_by(&key, &issuer).map_err(|error| error.to_string())?;
     Ok((cert, key))
 }
 
 #[allow(deprecated)]
 fn acceptor_in(dir: &Path) -> Result<(TlsAcceptor, PathBuf), String> {
-    let (ca_key, issuer) = ensure_ca_in(dir)?;
-    let (leaf_cert, leaf_key) = leaf_certificate(&issuer, &ca_key)?;
+    let (ca_key, _issuer_cert) = ensure_ca_in(dir)?;
+    let (leaf_cert, leaf_key) = leaf_certificate(&ca_key)?;
     let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
     let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()
