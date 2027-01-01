@@ -635,6 +635,7 @@ async fn handle(state: AppState, request: Request, mode: Mode) -> Response {
         Err(error) => return ollama_error(StatusCode::BAD_REQUEST, &error),
     };
     let session = extract_session(&headers, &body);
+    let upstream_session = crate::session::upstream_session_id(session.as_deref());
     let value: Value = match serde_json::from_slice(&body) {
         Ok(value) => value,
         Err(error) => return ollama_error(StatusCode::BAD_REQUEST, &format!("invalid JSON body: {error}")),
@@ -693,7 +694,8 @@ async fn handle(state: AppState, request: Request, mode: Mode) -> Response {
                 .header(header::CONTENT_TYPE, "application/json")
                 .bearer_auth(account.resolve_key())
                 .body(upstream_bytes.clone()),
-        );
+        )
+        .header(crate::session::UPSTREAM_SESSION_HEADER, &upstream_session);
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();
@@ -935,6 +937,7 @@ async fn handle_embeddings(state: AppState, request: Request, legacy: bool) -> R
         Err(error) => return ollama_error(StatusCode::BAD_REQUEST, &error),
     };
     let session = extract_session(&headers, &body);
+    let upstream_session = crate::session::upstream_session_id(session.as_deref());
     let value: Value = match serde_json::from_slice(&body) {
         Ok(value) => value,
         Err(error) => return ollama_error(StatusCode::BAD_REQUEST, &format!("invalid JSON body: {error}")),
@@ -979,7 +982,8 @@ async fn handle_embeddings(state: AppState, request: Request, legacy: bool) -> R
                 .header(header::CONTENT_TYPE, "application/json")
                 .bearer_auth(account.resolve_key())
                 .body(upstream_bytes.clone()),
-        );
+        )
+        .header(crate::session::UPSTREAM_SESSION_HEADER, &upstream_session);
         match builder.send().await {
             Ok(response) => {
                 let status = response.status();

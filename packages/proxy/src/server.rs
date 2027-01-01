@@ -352,7 +352,7 @@ pub(crate) fn streaming_response(
         .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
-fn forward_headers(builder: reqwest::RequestBuilder, headers: &HeaderMap) -> reqwest::RequestBuilder {
+fn forward_headers(builder: reqwest::RequestBuilder, headers: &HeaderMap, session: &str) -> reqwest::RequestBuilder {
     let mut next = builder;
     if let Some(content_type) = headers.get(header::CONTENT_TYPE) {
         next = next.header(header::CONTENT_TYPE, content_type.clone());
@@ -364,6 +364,7 @@ fn forward_headers(builder: reqwest::RequestBuilder, headers: &HeaderMap) -> req
             next = next.header(name, value.clone());
         }
     }
+    let next = next.header(crate::session::UPSTREAM_SESSION_HEADER, session);
     crate::cli_headers::apply(next)
 }
 
@@ -402,6 +403,7 @@ async fn proxy(state: AppState, request: Request, subpath: &str) -> Response {
         Err(error) => return error_response(StatusCode::BAD_REQUEST, &error),
     };
     let session = extract_session(&headers, &decoded);
+    let upstream_session = crate::session::upstream_session_id(session.as_deref());
     body = decoded;
     let mut parsed_body = serde_json::from_slice::<Value>(&body).ok();
     let model = parsed_body
@@ -444,7 +446,7 @@ async fn proxy(state: AppState, request: Request, subpath: &str) -> Response {
             url.push_str(query);
         }
         let builder = state.client.request(Method::POST, &url);
-        let builder = forward_headers(builder, &headers)
+        let builder = forward_headers(builder, &headers, &upstream_session)
             .bearer_auth(account.resolve_key())
             .body(body.clone());
         match builder.send().await {

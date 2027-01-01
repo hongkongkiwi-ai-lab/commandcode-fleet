@@ -279,6 +279,9 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
     if policy == RoutePolicy::Generation {
         let model = extract_model(&decoded_body);
         let session = extract_session(&headers, &decoded_body);
+        let mut headers = headers;
+        headers.remove(crate::session::UPSTREAM_SESSION_HEADER);
+        let upstream_session = crate::session::upstream_session_id(session.as_deref());
         let generation_accounts = state.config().account_ids_for_model(&model);
         let ordered = state
             .pool
@@ -296,6 +299,7 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
             };
             let builder = state.client.request(method.clone(), &url);
             let builder = apply_request_headers(builder, &headers, Some(&account));
+            let builder = builder.header(crate::session::UPSTREAM_SESSION_HEADER, &upstream_session);
             let builder = with_body(builder, &method, body.clone());
             match builder.send().await {
                 Ok(response) => {

@@ -112,6 +112,7 @@ struct SeenRequest {
     query: Option<String>,
     auth: String,
     version: Option<String>,
+    session_id: Option<String>,
     body: Value,
 }
 
@@ -133,6 +134,10 @@ async fn flexible_handler(State(mock): State<FlexibleMock>, request: Request) ->
         .get("x-command-code-version")
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
+    let session_id = headers
+        .get("commandcode-session-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
     let body_bytes = to_bytes(request.into_body(), 1024 * 1024).await.unwrap_or_default();
     let body = serde_json::from_slice::<Value>(&body_bytes).unwrap_or(Value::Null);
     mock.seen.lock().unwrap().push(SeenRequest {
@@ -140,6 +145,7 @@ async fn flexible_handler(State(mock): State<FlexibleMock>, request: Request) ->
         query,
         auth: auth.clone(),
         version,
+        session_id,
         body: body.clone(),
     });
 
@@ -392,6 +398,7 @@ async fn translates_gemini_non_stream_and_stream() {
         assert_eq!(last.body["messages"][0]["role"], "system");
         assert_eq!(last.body["messages"][1]["content"], "hi");
         assert_eq!(last.body["max_tokens"], 50);
+        assert!(last.session_id.as_deref().unwrap().starts_with("fleet-"));
     }
 
     let text = client
@@ -668,6 +675,7 @@ async fn native_proxy_swaps_generation_credentials_and_preserves_auth_routes() {
         .post(format!("{native_url}/alpha/generate?trace=1"))
         .header(header::AUTHORIZATION, "Bearer dummy")
         .header("x-command-code-version", "1.2.3")
+        .header("x-session-id", "native-42")
         .json(&json!({"model": "model-one", "params": {"stream": true}}))
         .send()
         .await
@@ -680,6 +688,7 @@ async fn native_proxy_swaps_generation_credentials_and_preserves_auth_routes() {
         assert_eq!(last.query.as_deref(), Some("trace=1"));
         assert_eq!(last.auth, "Bearer key-one");
         assert_eq!(last.version.as_deref(), Some("1.2.3"));
+        assert_eq!(last.session_id.as_deref(), Some("native-42"));
     }
 
     let response = client
@@ -977,6 +986,68 @@ async fn decompresses_gzip_requests_and_rejects_websocket_upgrade() {
         .await
         .unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::UPGRADE_REQUIRED);
+
+    proxy_task.abort();
+    upstream_task.abort();
+}
+
+#[tokio::test]
+async fn forwards_or_synthesizes_commandcode_session_id_upstream() {
+    let (upstream_url, seen, upstream_task) = spawn_flexible_mock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(Pool::new(dir.path().join("state.json")));
+    let client = reqwest::Client::new();
+    let config = test_config(upstream_url, vec![account("main", "key-one")], Features::default());
+    let (proxy_url, proxy_task) = spawn_proxy(app(AppState::new(config, pool, client.clone()))).await;
+
+    // 1. Explicit CommandCode-Session-Id is preserved verbatim.
+    let response = client
+        .post(format!("{proxy_url}/v1/chat/completions"))
+        .header("CommandCode-Session-Id", "explicit-cc-session")
+        .json(&json!({"model": "model-one", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap().session_id.as_deref(),
+        Some("explicit-cc-session")
+    );
+
+    // 2. Agent session headers (e.g. x-claude-code-session-id) are normalized to CommandCode-Session-Id.
+    let response = client
+        .post(format!("{proxy_url}/v1/messages"))
+        .header("X-Claude-Code-Session-Id", "claude-session-42")
+        .json(&json!({"model": "model-one", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap().session_id.as_deref(),
+        Some("claude-session-42")
+    );
+
+    // 3. Requests without any session header get a synthesized fleet-... CommandCode-Session-Id.
+    let response = client
+        .post(format!("{proxy_url}/v1/chat/completions"))
+        .json(&json!({"model": "model-one", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let fallback = seen
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .session_id
+        .clone()
+        .expect("fallback CommandCode-Session-Id must be sent");
+    assert!(
+        fallback.starts_with("fleet-"),
+        "expected fleet-... fallback, got {fallback}"
+    );
 
     proxy_task.abort();
     upstream_task.abort();
